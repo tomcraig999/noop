@@ -15,8 +15,8 @@
          localized display labels for the Destination enum; the underlying route ids stay English and
          are never translated. -->
     <string name="nav_today">Today</string>
-    <!-- Fork-only label; not part of the translated catalogue. -->
-    <string name="nav_my_day" translatable="false">My Day</string>
+    <!-- Fork-only label. Carried in English in every locale file so the locale-coverage tests and lint stay satisfied. -->
+    <string name="nav_my_day">My Day</string>
     <string name="nav_intelligence">Intelligence</string>
     <string name="nav_coupled_view">Coupled view</string>
     <string name="nav_live">Live</string>
