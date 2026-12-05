@@ -27,11 +27,14 @@ class BottomBarTabsTest {
         assertTrue("a bar tab must not also appear in the More sheet, found $both", both.isEmpty())
     }
 
-    /** Matching iOS: Today, Trends, Sleep, Coach, then More, which the bar appends itself. */
+    /**
+     * iOS carries Today, Trends, Sleep, Coach, then More, which the bar appends itself. This fork adds
+     * its Android-only My Day tab in second place, so the two bars deliberately differ by that one tab.
+     */
     @Test
-    fun theBarCarriesTheSameFourNamedTabsAsIOS() {
+    fun theBarCarriesTheIOSTabsPlusTheForkOnlyMyDayTab() {
         assertEquals(
-            listOf(Destination.Today, Destination.Trends, Destination.Sleep, Destination.Coach),
+            listOf(Destination.Today, Destination.MyDay, Destination.Trends, Destination.Sleep, Destination.Coach),
             barTabs.map { it.dest },
         )
     }

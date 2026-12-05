@@ -1,0 +1,478 @@
+package com.noop.personal
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.noop.ui.AppViewModel
+import com.noop.ui.ClockPrefs
+import com.noop.ui.NoopButton
+import com.noop.ui.NoopButtonKind
+import com.noop.ui.NoopCard
+import com.noop.ui.NoopType
+import com.noop.ui.Palette
+import com.noop.ui.ScreenScaffold
+import com.noop.ui.SettingsToggleRow
+import com.noop.ui.StepperField
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+// MARK: - My Day (fork-only)
+//
+// The day's hand-entered items in time order. This first cut covers supplement slots: define the
+// stack once, tick items (or a whole slot) each day, get a reminder per slot. Blood pressure and
+// after-meal movement join this screen in later changes.
+//
+// Text here is plain English literals on purpose: this screen exists only in a personal fork and is
+// not part of the translated catalogue. Colours, type and components are the app's own tokens.
+
+private const val SLOT_TIME_STEP_MINUTES = 15
+private const val ADHERENCE_DAYS = 7
+
+@Composable
+fun MyDayScreen(viewModel: AppViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember { MyDayStore.get(context) }
+    val use24Hour = remember { ClockPrefs.uses24Hour(context) }
+
+    var config by remember { mutableStateOf(store.config()) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    var taken by remember { mutableStateOf(store.takenOn(today.toString())) }
+    var log by remember { mutableStateOf(store.log()) }
+    var nowMinute by remember { mutableStateOf(LocalTime.now().toSecondOfDay() / 60) }
+    var editing by remember { mutableStateOf(config.supplements.isEmpty()) }
+    var notificationsAllowed by remember {
+        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
+    }
+
+    fun reload() {
+        today = LocalDate.now()
+        log = store.log()
+        taken = log[today.toString()]?.keys.orEmpty()
+        nowMinute = LocalTime.now().toSecondOfDay() / 60
+        notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    // A tick can arrive from the notification's "Mark taken" action while the app is in the
+    // background, and the date can roll over, so re-read on every resume.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) reload()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // Keep slot statuses (due / next) moving while the screen stays open.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            nowMinute = LocalTime.now().toSecondOfDay() / 60
+            if (LocalDate.now() != today) reload()
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    fun setTaken(ids: List<String>, value: Boolean) {
+        // Show the change at once; the write and the journal mirror follow off the main thread.
+        taken = if (value) taken + ids else taken - ids.toSet()
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    MyDayActions.setTaken(store, viewModel.repo, ids, value, today)
+                }
+            }
+            log = store.log()
+            taken = log[today.toString()]?.keys.orEmpty()
+        }
+    }
+
+    fun saveConfig(updated: MyDayConfig) {
+        config = updated
+        store.saveConfig(updated)
+        MyDayReminder.reschedule(context)
+    }
+
+    val views = MyDayLogic.slots(config, taken, nowMinute)
+    val (doneSlots, totalSlots) = MyDayLogic.progress(views)
+    val subtitle = remember(today) { today.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) }
+
+    ScreenScaffold(title = "My Day", subtitle = subtitle) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+            if (views.isEmpty()) {
+                NoopCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Build your day", style = NoopType.headline, color = Palette.textPrimary)
+                        Text(
+                            "Add each supplement you take, with its dose and the time of day you take it. " +
+                                "They appear here as a checklist, grouped by slot.",
+                            style = NoopType.subhead,
+                            color = Palette.textSecondary,
+                        )
+                    }
+                }
+            } else {
+                ProgressLine(done = doneSlots, total = totalSlots)
+                for (view in views) {
+                    SlotCard(
+                        view = view,
+                        use24Hour = use24Hour,
+                        onToggle = { id, value -> setTaken(listOf(id), value) },
+                        onMarkAll = { setTaken(view.remaining.map { it.id }, true) },
+                    )
+                }
+                val recentDays = remember(today) {
+                    (ADHERENCE_DAYS downTo 1).map { today.minusDays(it.toLong()).toString() }
+                }
+                val adherence = MyDayLogic.adherencePercent(config, log, recentDays)
+                if (adherence != null) {
+                    Text(
+                        "Previous $ADHERENCE_DAYS days: $adherence% of doses taken",
+                        style = NoopType.subhead,
+                        color = Palette.textSecondary,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+
+            NoopButton(
+                text = if (editing) "Done editing" else "Edit my stack",
+                kind = NoopButtonKind.Secondary,
+                fullWidth = true,
+            ) { editing = !editing }
+
+            if (editing) {
+                StackEditor(
+                    config = config,
+                    use24Hour = use24Hour,
+                    notificationsAllowed = notificationsAllowed,
+                    onAllowNotifications = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onChange = { saveConfig(it) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressLine(done: Int, total: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(
+            if (done == total) "All $total slots done" else "$done of $total slots done",
+            style = NoopType.subhead,
+            color = Palette.textSecondary,
+        )
+        val shape = RoundedCornerShape(3.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .background(Palette.textTertiary.copy(alpha = 0.22f), shape)
+                .semantics { contentDescription = "$done of $total slots done" },
+        ) {
+            val fraction = if (total > 0) done.toFloat() / total else 0f
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(6.dp)
+                    .background(Palette.accent, shape),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SlotCard(
+    view: SlotView,
+    use24Hour: Boolean,
+    onToggle: (String, Boolean) -> Unit,
+    onMarkAll: () -> Unit,
+) {
+    val (statusLabel, statusColor) = when (view.status) {
+        SlotStatus.DONE -> "DONE" to Palette.statusPositive
+        SlotStatus.DUE -> "DUE NOW" to Palette.statusWarning
+        SlotStatus.NEXT -> "NEXT" to Palette.accent
+        SlotStatus.LATER -> "LATER" to Palette.textTertiary
+    }
+    val tint: Color? = when (view.status) {
+        SlotStatus.DUE -> Palette.statusWarning
+        SlotStatus.NEXT -> Palette.accent
+        else -> null
+    }
+    NoopCard(tint = tint) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(view.slot.label, style = NoopType.headline, color = Palette.textPrimary)
+                Text(
+                    "  ·  " + MyDayLogic.formatMinute(view.minute, use24Hour),
+                    style = NoopType.subhead,
+                    color = Palette.textTertiary,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    statusLabel,
+                    style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold),
+                    color = statusColor,
+                )
+            }
+            for (item in view.items) {
+                val checked = item.id in view.takenIds
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(onClickLabel = if (checked) "Mark not taken" else "Mark taken") {
+                            onToggle(item.id, !checked)
+                        },
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { onToggle(item.id, it) },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = Palette.accent,
+                            uncheckedColor = Palette.textTertiary,
+                            checkmarkColor = Palette.surfaceBase,
+                        ),
+                    )
+                    Text(
+                        item.name,
+                        style = NoopType.body,
+                        color = Palette.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (item.dose.isNotBlank()) {
+                        Text(item.dose, style = NoopType.subhead, color = Palette.textTertiary)
+                    }
+                }
+            }
+            if (view.remaining.size > 1) {
+                Spacer(Modifier.height(4.dp))
+                NoopButton(
+                    text = if (view.remaining.size == view.items.size) "Mark all taken" else "Mark the rest taken",
+                    fullWidth = true,
+                    onClick = onMarkAll,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StackEditor(
+    config: MyDayConfig,
+    use24Hour: Boolean,
+    notificationsAllowed: Boolean,
+    onAllowNotifications: () -> Unit,
+    onChange: (MyDayConfig) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var dose by remember { mutableStateOf("") }
+    var slot by remember { mutableStateOf(DaySlot.MORNING) }
+
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Text("Add a supplement", style = NoopType.headline, color = Palette.textPrimary)
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                label = { Text("Name") },
+                singleLine = true,
+                colors = fieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = dose,
+                onValueChange = { dose = it.take(30) },
+                label = { Text("Dose (optional), e.g. 400 mg") },
+                singleLine = true,
+                colors = fieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                for (option in DaySlot.entries) {
+                    SlotChip(
+                        label = option.label,
+                        selected = option == slot,
+                        modifier = Modifier.weight(1f),
+                    ) { slot = option }
+                }
+            }
+            NoopButton(text = "Add to my stack", fullWidth = true, enabled = name.isNotBlank()) {
+                val trimmed = name.trim()
+                if (trimmed.isNotEmpty()) {
+                    val id = MyDayLogic.newId(config.supplements.map { it.id }.toSet(), trimmed)
+                    onChange(config.copy(supplements = config.supplements + Supplement(id, trimmed, dose.trim(), slot)))
+                    name = ""
+                    dose = ""
+                }
+            }
+        }
+    }
+
+    if (config.supplements.isNotEmpty()) {
+        NoopCard {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("My stack", style = NoopType.headline, color = Palette.textPrimary)
+                for (s in DaySlot.entries.flatMap { config.inSlot(it) }) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(s.name, style = NoopType.body, color = Palette.textPrimary)
+                            Text(
+                                if (s.dose.isBlank()) s.slot.label else "${s.slot.label} · ${s.dose}",
+                                style = NoopType.caption,
+                                color = Palette.textTertiary,
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .width(48.dp)
+                                .clickable(onClickLabel = "Remove ${s.name}") {
+                                    onChange(config.copy(supplements = config.supplements.filterNot { it.id == s.id }))
+                                },
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove ${s.name}", tint = Palette.textTertiary)
+                        }
+                    }
+                }
+                Text(
+                    "Removing an item keeps what you already logged for it.",
+                    style = NoopType.footnote,
+                    color = Palette.textTertiary,
+                )
+            }
+        }
+    }
+
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Text("Reminders", style = NoopType.headline, color = Palette.textPrimary)
+            SettingsToggleRow(
+                title = "Remind me at each slot",
+                detail = "One notification per slot, with a Mark taken button. Skipped if the slot is already done.",
+                checked = config.remindersEnabled,
+                onCheckedChange = { onChange(config.copy(remindersEnabled = it)) },
+            )
+            if (config.remindersEnabled && !notificationsAllowed) {
+                Text(
+                    "Notifications are switched off for this app, so reminders can't appear.",
+                    style = NoopType.subhead,
+                    color = Palette.statusWarning,
+                )
+                NoopButton(text = "Allow notifications", kind = NoopButtonKind.Secondary, onClick = onAllowNotifications)
+            }
+            for (option in DaySlot.entries) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(option.label, style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                    StepperField(
+                        value = MyDayLogic.formatMinute(config.minuteFor(option), use24Hour),
+                        accessibility = "${option.label} time",
+                        onMinus = {
+                            val m = MyDayLogic.stepMinute(config.minuteFor(option), -SLOT_TIME_STEP_MINUTES)
+                            onChange(config.copy(slotMinutes = config.slotMinutes + (option to m)))
+                        },
+                        onPlus = {
+                            val m = MyDayLogic.stepMinute(config.minuteFor(option), SLOT_TIME_STEP_MINUTES)
+                            onChange(config.copy(slotMinutes = config.slotMinutes + (option to m)))
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(if (selected) Palette.accentMuted else Palette.surfaceInset, shape)
+            .border(1.dp, if (selected) Palette.accent else Palette.hairlineStrong, shape)
+            .clickable(onClickLabel = label, onClick = onClick),
+    ) {
+        Text(
+            label,
+            style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
+            color = Palette.textPrimary,
+        )
+    }
+}
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Palette.textPrimary,
+    unfocusedTextColor = Palette.textPrimary,
+    cursorColor = Palette.accent,
+    focusedBorderColor = Palette.accent,
+    unfocusedBorderColor = Palette.hairlineStrong,
+    focusedContainerColor = Palette.surfaceInset,
+    unfocusedContainerColor = Palette.surfaceInset,
+    focusedLabelColor = Palette.accent,
+    unfocusedLabelColor = Palette.textTertiary,
+)

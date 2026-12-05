@@ -369,6 +369,18 @@
             android:name="com.noop.alarm.WindDownReceiver"
             android:exported="false" />
 
+        <!-- Fork-only: My Day slot reminders. Receives its own slot alarms and the notification's
+             "Mark taken" action (explicit, in-app intents) plus BOOT_COMPLETED, since alarms do not
+             survive a reboot. Not exported: the system still delivers the boot broadcast, exactly as
+             it does to SmartAlarmBootReceiver above. -->
+        <receiver
+            android:name="com.noop.personal.MyDayReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Shares the strap log (a cache file) for bug reports. Not exported; read access is granted
              per-share via FLAG_GRANT_READ_URI_PERMISSION. Authority is applicationId-scoped so the
              full + demo flavors don't collide. -->

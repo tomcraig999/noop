@@ -59,6 +59,9 @@ class NoopApplication : Application() {
         // case it exists for is a strap that stopped talking. Scheduled here rather than beside a widget
         // so it does not inherit that widget's lifecycle. KEEP, so this is a no-op once scheduled.
         com.noop.notif.StaleBatteryWorker.ensureScheduled(this)
+        // Fork-only: re-arm the My Day slot reminders. The alarms are one-shot and re-armed when they
+        // fire, so this covers a first launch after install or update, where nothing has armed them yet.
+        runCatching { com.noop.personal.MyDayReminder.reschedule(this) }
     }
 
     /** Process-wide Room-backed store. One instance shared by the UI and the background service. */
