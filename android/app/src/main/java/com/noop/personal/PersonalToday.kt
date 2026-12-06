@@ -99,6 +99,53 @@ fun PersonalNavBinder(onNavigate: (String) -> Unit) {
     }
 }
 
+// MARK: Live stream hold
+
+/**
+ * Keeps the strap's live heart-rate stream on while the Today cards are on screen, and for a short
+ * while after they leave it.
+ *
+ * Upstream only asks the strap to stream while a screen that shows live heart rate is open, because
+ * streaming costs strap battery. The strap then needs several seconds to start, which is the wait a
+ * wearer sees on opening Live. Asking from Today means the stream is usually already running by the
+ * time Live is opened, and the hold after leaving bridges the hop between the two screens so the
+ * stream is not stopped and restarted on the way.
+ *
+ * Tied to the app being in the foreground (resume / pause), NOT merely to the cards being composed:
+ * Today is the home screen and stays composed while the app sits in the background for hours, and
+ * streaming all that time would drain the strap. Goes through the view model's own reference count,
+ * so it cannot fight the screens that also want the stream. Main thread only.
+ */
+object PersonalLiveHold {
+    const val HOLD_MS = 20_000L
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var held = false
+    private var pending: Runnable? = null
+
+    fun acquire(viewModel: AppViewModel) {
+        pending?.let { handler.removeCallbacks(it) }
+        pending = null
+        if (!held) {
+            held = true
+            viewModel.requestRealtimeHr()
+        }
+    }
+
+    fun releaseLater(viewModel: AppViewModel) {
+        if (!held || pending != null) return
+        val release = Runnable {
+            pending = null
+            if (held) {
+                held = false
+                viewModel.releaseRealtimeHr()
+            }
+        }
+        pending = release
+        handler.postDelayed(release, HOLD_MS)
+    }
+}
+
 // MARK: Beating heart
 
 /** Pure animation maths for the heart, split out so the timing is unit-testable. */
@@ -231,6 +278,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     val zone = remember { ZoneId.systemDefault() }
     val use24Hour = remember { ClockPrefs.uses24Hour(context) }
     val bpm by viewModel.bpm.collectAsState()
+    val live by viewModel.live.collectAsState()
 
     val myDayStore = remember { MyDayStore.get(context) }
     val movementStore = remember { MovementStore.get(context) }
@@ -265,10 +313,22 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) reload()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    reload()
+                    PersonalLiveHold.acquire(viewModel)
+                }
+                Lifecycle.Event.ON_PAUSE -> PersonalLiveHold.releaseLater(viewModel)
+                else -> {}
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        // The observer replays ON_RESUME when added to an already-resumed screen, which acquires the
+        // stream; leaving the screen (or scrolling these cards away) lets it go after the hold.
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            PersonalLiveHold.releaseLater(viewModel)
+        }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -301,7 +361,9 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                     Spacer(Modifier.width(6.dp))
                     Text("bpm right now", style = NoopType.subhead, color = Palette.textTertiary, modifier = Modifier.weight(1f))
                 } else {
-                    Text("No live reading", style = NoopType.subhead, color = Palette.textTertiary, modifier = Modifier.weight(1f))
+                    // Say only what is known: with a link the strap is starting its stream (it takes a
+                    // few seconds after being asked); without one there is nothing to wait for.
+                    Text(if (live.connected) "Reading pulse…" else "Strap not connected", style = NoopType.subhead, color = Palette.textTertiary, modifier = Modifier.weight(1f))
                 }
                 Text(
                     "Live heart rate ›",
