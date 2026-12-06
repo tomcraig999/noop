@@ -7,6 +7,7 @@
     <string name="widget_error">Widżet NOOP nie mógł rysować — przywróci to przy następnej aktualizacji.</string>
     <string name="nav_today">Dzisiaj</string>
     <string name="nav_my_day">My Day</string>
+    <string name="nav_blood_pressure">Blood pressure</string>
     <string name="nav_intelligence">Inteligencja</string>
     <string name="nav_coupled_view">Widok łączony</string>
     <string name="nav_live">Na żywo</string>

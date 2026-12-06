@@ -43,14 +43,19 @@ data class MyDayConfig(
     val supplements: List<Supplement> = emptyList(),
     val slotMinutes: Map<DaySlot, Int> = emptyMap(),
     val remindersEnabled: Boolean = true,
+    /** Slots that also expect a blood pressure reading. Only MORNING and EVENING are meaningful. */
+    val bpSlots: Set<DaySlot> = emptySet(),
 ) {
     /** Minute-of-day the slot's reminder fires at. */
     fun minuteFor(slot: DaySlot): Int = (slotMinutes[slot] ?: slot.defaultMinute).coerceIn(0, 24 * 60 - 1)
 
     fun inSlot(slot: DaySlot): List<Supplement> = supplements.filter { it.slot == slot }
 
-    /** Slots that hold at least one supplement, in day order. Empty slots are not shown or reminded. */
-    val activeSlots: List<DaySlot> get() = DaySlot.entries.filter { inSlot(it).isNotEmpty() }
+    fun expectsBp(slot: DaySlot): Boolean = slot in bpSlots && slot != DaySlot.MIDDAY
+
+    /** Slots with something to do (a supplement or a blood pressure reading), in day order. Empty
+     *  slots are not shown or reminded. */
+    val activeSlots: List<DaySlot> get() = DaySlot.entries.filter { inSlot(it).isNotEmpty() || expectsBp(it) }
 }
 
 enum class SlotStatus { DONE, DUE, NEXT, LATER }
@@ -62,6 +67,9 @@ data class SlotView(
     val items: List<Supplement>,
     val takenIds: Set<String>,
     val status: SlotStatus,
+    /** Whether this slot expects a blood pressure reading, and whether today's is logged. */
+    val bpRequired: Boolean = false,
+    val bpLogged: Boolean = false,
 ) {
     val done: Boolean get() = status == SlotStatus.DONE
     val remaining: List<Supplement> get() = items.filterNot { it.id in takenIds }
@@ -70,22 +78,30 @@ data class SlotView(
 object MyDayLogic {
 
     /**
-     * The day's slots with a status each. DONE = every item ticked. DUE = not done and its time has
-     * passed. Of the slots still ahead, the earliest is NEXT and the rest are LATER.
+     * The day's slots with a status each. DONE = every item ticked and, where the slot expects one,
+     * a blood pressure reading logged ([bpLogged] names the slots that have one today). DUE = not done
+     * and its time has passed. Of the slots still ahead, the earliest is NEXT and the rest are LATER.
      */
-    fun slots(config: MyDayConfig, taken: Set<String>, nowMinute: Int): List<SlotView> {
+    fun slots(
+        config: MyDayConfig,
+        taken: Set<String>,
+        nowMinute: Int,
+        bpLogged: Set<DaySlot> = emptySet(),
+    ): List<SlotView> {
         var nextAssigned = false
         return config.activeSlots.map { slot ->
             val items = config.inSlot(slot)
             val minute = config.minuteFor(slot)
-            val done = items.all { it.id in taken }
+            val bpRequired = config.expectsBp(slot)
+            val bpDone = slot in bpLogged
+            val done = items.all { it.id in taken } && (!bpRequired || bpDone)
             val status = when {
                 done -> SlotStatus.DONE
                 minute <= nowMinute -> SlotStatus.DUE
                 !nextAssigned -> { nextAssigned = true; SlotStatus.NEXT }
                 else -> SlotStatus.LATER
             }
-            SlotView(slot, minute, items, taken.intersect(items.map { it.id }.toSet()), status)
+            SlotView(slot, minute, items, taken.intersect(items.map { it.id }.toSet()), status, bpRequired, bpDone)
         }
     }
 
@@ -147,6 +163,7 @@ object MyDayCodec {
             .put("supplements", items)
             .put("slotMinutes", minutes)
             .put("remindersEnabled", config.remindersEnabled)
+            .put("bpSlots", JSONArray(config.bpSlots.map { it.key }.sorted()))
             .toString()
     }
 
@@ -168,7 +185,14 @@ object MyDayCodec {
             if (m != null) {
                 for (slot in DaySlot.entries) if (m.has(slot.key)) minutes[slot] = m.optInt(slot.key, slot.defaultMinute)
             }
-            MyDayConfig(items, minutes, o.optBoolean("remindersEnabled", true))
+            val bp = HashSet<DaySlot>()
+            val bpArr = o.optJSONArray("bpSlots")
+            if (bpArr != null) {
+                for (i in 0 until bpArr.length()) {
+                    DaySlot.entries.firstOrNull { it.key == bpArr.optString(i) }?.let { bp.add(it) }
+                }
+            }
+            MyDayConfig(items, minutes, o.optBoolean("remindersEnabled", true), bp)
         } catch (_: Exception) {
             MyDayConfig()
         }

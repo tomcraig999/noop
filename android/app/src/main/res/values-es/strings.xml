@@ -1586,6 +1586,7 @@
     <string name="widget_error">El widget NOOP no pudo dibujar — se recuperará en la siguiente actualización.</string>
     <string name="nav_today">Hoy</string>
     <string name="nav_my_day">My Day</string>
+    <string name="nav_blood_pressure">Blood pressure</string>
     <string name="nav_intelligence">Inteligencia</string>
     <string name="nav_coupled_view">Vista combinada</string>
     <string name="nav_live">En vivo</string>

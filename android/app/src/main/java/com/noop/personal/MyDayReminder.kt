@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.noop.NoopApplication
 import com.noop.R
+import com.noop.analytics.LabMarkerCategory
 import com.noop.ui.appLaunchIntent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,40 +66,61 @@ object MyDayReminder {
         return at.atZone(zone).toInstant().toEpochMilli()
     }
 
-    /** Raise the slot's reminder, unless the slot is empty or already done. */
-    fun fire(context: Context, slot: DaySlot) {
+    /** What a slot's reminder says. null = nothing left to do, so raise nothing. */
+    data class Content(val title: String, val body: String, val offerMarkTaken: Boolean)
+
+    /**
+     * Pure wording for a slot's reminder from what is still outstanding. "Mark taken" is offered only
+     * when supplements remain, since a blood pressure reading cannot be marked from a notification.
+     */
+    fun content(slotLabel: String, remainingNames: List<String>, bpPending: Boolean): Content? {
+        if (remainingNames.isEmpty() && !bpPending) return null
+        val parts = remainingNames + (if (bpPending) listOf("Blood pressure reading") else emptyList())
+        val title = when {
+            remainingNames.isEmpty() -> "$slotLabel blood pressure"
+            bpPending -> "$slotLabel checklist"
+            else -> "$slotLabel supplements"
+        }
+        return Content(title, parts.joinToString(", "), offerMarkTaken = remainingNames.isNotEmpty())
+    }
+
+    /**
+     * Raise the slot's reminder, unless nothing is outstanding. [bpLoggedSlots] names the slots that
+     * already have a blood pressure reading today; the caller reads that from the database.
+     */
+    fun fire(context: Context, slot: DaySlot, bpLoggedSlots: Set<DaySlot> = emptySet()) {
         val app = context.applicationContext
         val store = MyDayStore.get(app)
         val config = store.config()
         if (!config.remindersEnabled) return
-        val items = config.inSlot(slot)
         val taken = store.takenOn(LocalDate.now().toString())
-        val remaining = items.filterNot { it.id in taken }
-        if (remaining.isEmpty()) return
+        val remaining = config.inSlot(slot).filterNot { it.id in taken }
+        val bpPending = config.expectsBp(slot) && slot !in bpLoggedSlots
+        val content = content(slot.label, remaining.map { it.name }, bpPending) ?: return
         if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return
         ensureChannel(app)
         runCatching {
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             val open = PendingIntent.getActivity(app, OPEN_REQUEST, appLaunchIntent(app), flags)
-            val mark = PendingIntent.getBroadcast(
-                app,
-                MARK_REQUEST_BASE + slot.ordinal,
-                Intent(app, MyDayReceiver::class.java).setAction(ACTION_MARK).putExtra(EXTRA_SLOT, slot.key),
-                flags,
-            )
-            val body = remaining.joinToString(", ") { it.name }
-            val n = NotificationCompat.Builder(app, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(app, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_heart)
-                .setContentTitle("${slot.label} supplements")
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentTitle(content.title)
+                .setContentText(content.body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(content.body))
                 .setContentIntent(open)
-                .addAction(0, "Mark taken", mark)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
-                .build()
-            NotificationManagerCompat.from(app).notify(NOTIF_ID_BASE + slot.ordinal, n)
+            if (content.offerMarkTaken) {
+                val mark = PendingIntent.getBroadcast(
+                    app,
+                    MARK_REQUEST_BASE + slot.ordinal,
+                    Intent(app, MyDayReceiver::class.java).setAction(ACTION_MARK).putExtra(EXTRA_SLOT, slot.key),
+                    flags,
+                )
+                builder.addAction(0, "Mark taken", mark)
+            }
+            NotificationManagerCompat.from(app).notify(NOTIF_ID_BASE + slot.ordinal, builder.build())
         }
     }
 
@@ -135,8 +157,17 @@ class MyDayReceiver : BroadcastReceiver() {
         when (intent.action) {
             MyDayReminder.ACTION_REMIND -> {
                 val slot = DaySlot.fromKey(intent.getStringExtra(MyDayReminder.EXTRA_SLOT))
-                MyDayReminder.fire(context, slot)
-                MyDayReminder.reschedule(context)
+                val app = context.applicationContext
+                // Re-arm first: it needs no I/O, and it must happen even if the lookup below fails.
+                MyDayReminder.reschedule(app)
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        MyDayReminder.fire(app, slot, bpLoggedToday(app))
+                    } finally {
+                        pending.finish()
+                    }
+                }
             }
             MyDayReminder.ACTION_MARK -> {
                 val slot = DaySlot.fromKey(intent.getStringExtra(MyDayReminder.EXTRA_SLOT))
@@ -164,4 +195,11 @@ class MyDayReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED -> MyDayReminder.reschedule(context)
         }
     }
+
+    /** Slots with a blood pressure reading today. Empty on any failure, which errs toward reminding. */
+    private suspend fun bpLoggedToday(app: Context): Set<DaySlot> = runCatching {
+        val repo = (app as? NoopApplication)?.repository ?: return emptySet()
+        val rows = repo.labMarkersByCategory(BP_DEVICE_ID, LabMarkerCategory.BLOOD_PRESSURE.raw)
+        BpLogic.loggedPeriods(BpLogic.readings(rows), LocalDate.now().toString()).map { BpLogic.slotFor(it) }.toSet()
+    }.getOrDefault(emptySet())
 }

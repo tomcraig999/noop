@@ -47,6 +47,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.noop.analytics.LabMarkerCategory
 import com.noop.ui.AppViewModel
 import com.noop.ui.ClockPrefs
 import com.noop.ui.NoopButton
@@ -61,8 +62,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -79,7 +82,7 @@ private const val SLOT_TIME_STEP_MINUTES = 15
 private const val ADHERENCE_DAYS = 7
 
 @Composable
-fun MyDayScreen(viewModel: AppViewModel) {
+fun MyDayScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { MyDayStore.get(context) }
@@ -90,12 +93,27 @@ fun MyDayScreen(viewModel: AppViewModel) {
     var taken by remember { mutableStateOf(store.takenOn(today.toString())) }
     var log by remember { mutableStateOf(store.log()) }
     var nowMinute by remember { mutableStateOf(LocalTime.now().toSecondOfDay() / 60) }
-    var editing by remember { mutableStateOf(config.supplements.isEmpty()) }
+    var editing by remember { mutableStateOf(config.activeSlots.isEmpty()) }
     var notificationsAllowed by remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
 
+    // Blood pressure readings come from the shared database (the Lab Book's table), so they are
+    // loaded asynchronously and refreshed by bumping this key.
+    var bpReadings by remember { mutableStateOf<List<BpReading>>(emptyList()) }
+    var bpReloadKey by remember { mutableStateOf(0) }
+    LaunchedEffect(bpReloadKey) {
+        bpReadings = runCatching {
+            withContext(Dispatchers.IO) {
+                BpLogic.readings(
+                    viewModel.repo.labMarkersByCategory(BP_DEVICE_ID, LabMarkerCategory.BLOOD_PRESSURE.raw),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     fun reload() {
+        bpReloadKey++
         today = LocalDate.now()
         log = store.log()
         taken = log[today.toString()]?.keys.orEmpty()
@@ -146,7 +164,9 @@ fun MyDayScreen(viewModel: AppViewModel) {
         MyDayReminder.reschedule(context)
     }
 
-    val views = MyDayLogic.slots(config, taken, nowMinute)
+    val todayKey = today.toString()
+    val bpLogged = BpLogic.loggedPeriods(bpReadings, todayKey).map { BpLogic.slotFor(it) }.toSet()
+    val views = MyDayLogic.slots(config, taken, nowMinute, bpLogged)
     val (doneSlots, totalSlots) = MyDayLogic.progress(views)
     val subtitle = remember(today) { today.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) }
 
@@ -157,7 +177,8 @@ fun MyDayScreen(viewModel: AppViewModel) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Build your day", style = NoopType.headline, color = Palette.textPrimary)
                         Text(
-                            "Add each supplement you take, with its dose and the time of day you take it. " +
+                            "Add each supplement you take, with its dose and the time of day you take it, " +
+                                "and switch on blood pressure readings if you take them. " +
                                 "They appear here as a checklist, grouped by slot.",
                             style = NoopType.subhead,
                             color = Palette.textSecondary,
@@ -170,6 +191,8 @@ fun MyDayScreen(viewModel: AppViewModel) {
                     SlotCard(
                         view = view,
                         use24Hour = use24Hour,
+                        bpReading = BpLogic.periodFor(view.slot)?.let { BpLogic.latestIn(bpReadings, todayKey, it) },
+                        onLogBp = onOpenBloodPressure,
                         onToggle = { id, value -> setTaken(listOf(id), value) },
                         onMarkAll = { setTaken(view.remaining.map { it.id }, true) },
                     )
@@ -242,6 +265,8 @@ private fun ProgressLine(done: Int, total: Int) {
 private fun SlotCard(
     view: SlotView,
     use24Hour: Boolean,
+    bpReading: BpReading?,
+    onLogBp: () -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onMarkAll: () -> Unit,
 ) {
@@ -271,6 +296,37 @@ private fun SlotCard(
                     style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold),
                     color = statusColor,
                 )
+            }
+            if (view.bpRequired) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(onClickLabel = "Open blood pressure", onClick = onLogBp),
+                ) {
+                    Text(
+                        "Blood pressure",
+                        style = NoopType.body,
+                        color = Palette.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (bpReading != null) {
+                        val at = Instant.ofEpochSecond(bpReading.takenAt).atZone(ZoneId.systemDefault()).toLocalTime()
+                        Text(
+                            "${bpReading.systolic}/${bpReading.diastolic}",
+                            style = NoopType.body.copy(fontWeight = FontWeight.SemiBold),
+                            color = Palette.textPrimary,
+                        )
+                        Text(
+                            "  " + MyDayLogic.formatMinute(at.toSecondOfDay() / 60, use24Hour),
+                            style = NoopType.subhead,
+                            color = Palette.textTertiary,
+                        )
+                    } else {
+                        NoopButton(text = "Log reading", kind = NoopButtonKind.Secondary, onClick = onLogBp)
+                    }
+                }
             }
             for (item in view.items) {
                 val checked = item.id in view.takenIds
@@ -403,6 +459,28 @@ private fun StackEditor(
                     color = Palette.textTertiary,
                 )
             }
+        }
+    }
+
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Text("Blood pressure", style = NoopType.headline, color = Palette.textPrimary)
+            SettingsToggleRow(
+                title = "Morning reading",
+                detail = "Adds a blood pressure reading to the Morning slot.",
+                checked = DaySlot.MORNING in config.bpSlots,
+                onCheckedChange = { on ->
+                    onChange(config.copy(bpSlots = if (on) config.bpSlots + DaySlot.MORNING else config.bpSlots - DaySlot.MORNING))
+                },
+            )
+            SettingsToggleRow(
+                title = "Evening reading",
+                detail = "Adds a blood pressure reading to the Evening slot.",
+                checked = DaySlot.EVENING in config.bpSlots,
+                onCheckedChange = { on ->
+                    onChange(config.copy(bpSlots = if (on) config.bpSlots + DaySlot.EVENING else config.bpSlots - DaySlot.EVENING))
+                },
+            )
         }
     }
 
