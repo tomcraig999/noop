@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -143,6 +144,8 @@ internal enum class Destination(
     BloodPressure("blood_pressure", R.string.nav_blood_pressure, Icons.Filled.MonitorHeart),
     // Fork-only: quick movement, after-meal nudges and a start/finish session. More > Body and My Day.
     Movement("movement", R.string.nav_movement, Icons.Filled.DirectionsWalk),
+    // Fork-only: the meal log and what followed each meal (heart rate after eating; last meal and the night).
+    Meals("meals", R.string.nav_meals, Icons.Filled.Restaurant),
     Intelligence("intelligence", R.string.nav_intelligence, Icons.Filled.Psychology),
     // Optional, default-OFF (task #43): the Coupled view (WHOOP-style day read). Reached ONLY via the
     // Today dashboard "Coupled view" card tap-through, so it is deliberately NOT in any [DrawerGroup].
@@ -253,7 +256,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
         Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
-        Destination.LabBook, Destination.BloodPressure, Destination.Movement, Destination.Stress, Destination.Breathe, Destination.Intervals,
+        Destination.LabBook, Destination.BloodPressure, Destination.Movement, Destination.Meals, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
     DrawerGroup("Data", R.string.more_group_data, listOf(
@@ -783,6 +786,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                     )
                 }
                 composable(Destination.Movement.route) { com.noop.personal.MovementScreen(viewModel) }
+                composable(Destination.Meals.route) { com.noop.personal.MealsScreen(viewModel) }
                 composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
                 composable(Destination.Rhythm.route) {
                     RhythmRoute(viewModel)

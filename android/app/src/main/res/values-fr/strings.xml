@@ -1606,6 +1606,7 @@
     <string name="nav_my_day">My Day</string>
     <string name="nav_blood_pressure">Blood pressure</string>
     <string name="nav_movement">Movement</string>
+    <string name="nav_meals">Meals</string>
     <string name="nav_intelligence">Intelligence</string>
     <string name="nav_coupled_view">Vue combinée</string>
     <string name="nav_live">En direct</string>

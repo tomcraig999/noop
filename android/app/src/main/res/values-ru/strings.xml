@@ -13,6 +13,7 @@
     <string name="nav_my_day">My Day</string>
     <string name="nav_blood_pressure">Blood pressure</string>
     <string name="nav_movement">Movement</string>
+    <string name="nav_meals">Meals</string>
     <string name="nav_intelligence">Аналитика</string>
     <string name="nav_coupled_view">Совмещённый вид</string>
     <string name="nav_live">В реальном времени</string>

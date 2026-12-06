@@ -133,6 +133,22 @@ fun MovementScreen(viewModel: AppViewModel) {
     ScreenScaffold(title = "Movement", subtitle = "Small bursts, especially after meals") {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
 
+            NoopCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clickable(onClickLabel = "Open Meals") { PersonalNav.open(PersonalNav.ROUTE_MEALS) },
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        PersonalCardLabel("Meals")
+                        Text("Heart rate after eating, and last meal against the night", style = NoopType.subhead, color = Palette.textSecondary)
+                    }
+                    Text("›", style = NoopType.title2, color = Palette.textTertiary)
+                }
+            }
+
             AfterMealCard(
                 covered = covered,
                 streak = streak,

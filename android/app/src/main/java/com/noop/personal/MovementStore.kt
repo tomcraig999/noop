@@ -39,6 +39,23 @@ class MovementStore(private val prefs: SharedPreferences) {
 
     fun setOverride(meal: Meal, minute: Int, day: String = LocalDate.now().toString()) {
         prefs.edit().putString(KEY_OVERRIDES, MovementCodec.encodeOverrides(day, overrides(day) + (meal to minute))).commit()
+        // Every "I've just eaten" is also kept in the lasting meal log that the Meals screen reads.
+        runCatching {
+            val at = LocalDate.parse(day).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond() + minute * 60L
+            saveMeal(MealEvent(at, meal))
+        }
+    }
+
+    /** Every meal the wearer has logged, kept for [MovementCodec.LOG_RETENTION_DAYS] days. */
+    fun meals(): List<MealEvent> = MealCodec.decode(prefs.getString(KEY_MEALS, null))
+
+    /** Adds a meal, replacing an earlier entry for the same meal on the same day. */
+    fun saveMeal(event: MealEvent) {
+        prefs.edit().putString(KEY_MEALS, MealCodec.encode(MealCodec.upsert(meals(), event), LocalDate.now())).commit()
+    }
+
+    fun removeMeal(event: MealEvent) {
+        prefs.edit().putString(KEY_MEALS, MealCodec.encode(meals().filterNot { it == event }, LocalDate.now())).commit()
     }
 
     fun session(): RunningSession? = MovementCodec.decodeSession(prefs.getString(KEY_SESSION, null))
@@ -66,6 +83,7 @@ class MovementStore(private val prefs: SharedPreferences) {
         private const val KEY_CONFIG = "config"
         private const val KEY_LOG = "log"
         private const val KEY_OVERRIDES = "mealOverrides"
+        private const val KEY_MEALS = "mealLog"
         private const val KEY_SESSION = "session"
         private const val KEY_SESSION_NEXT = "sessionNextCheckMs"
 

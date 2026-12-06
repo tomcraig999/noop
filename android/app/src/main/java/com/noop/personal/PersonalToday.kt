@@ -88,6 +88,7 @@ object PersonalNav {
     const val ROUTE_BLOOD_PRESSURE = "blood_pressure"
     const val ROUTE_MOVEMENT = "movement"
     const val ROUTE_LIVE = "live"
+    const val ROUTE_MEALS = "meals"
 
     @Volatile
     private var navigate: ((String) -> Unit)? = null
@@ -308,6 +309,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     var readings by remember { mutableStateOf<List<BpReading>>(emptyList()) }
     var bpTarget by remember { mutableStateOf(bpPrefs.target()) }
     var reloadKey by remember { mutableStateOf(0) }
+    var justEatenAt by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(reloadKey) {
         readings = runCatching {
@@ -595,12 +597,20 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                                 color = Palette.textPrimary,
                             )
                             Text(
-                                PersonalTodayLogic.lastMoveText(todayMoves.maxByOrNull { it.at }),
+                                justEatenAt?.let { "Meal noted at ${MyDayLogic.formatMinute(it, use24Hour)}." }
+                                    ?: PersonalTodayLogic.lastMoveText(todayMoves.maxByOrNull { it.at }),
                                 style = NoopType.subhead,
                                 color = Palette.textSecondary,
                             )
                         }
                         Gap(10.dp)
+                        // One tap when a meal ends: it times the after-meal nudge and feeds the Meals screen.
+                        NoopButton(text = "Just eaten", kind = NoopButtonKind.Secondary) {
+                            MovementActions.justEaten(movementStore)
+                            runCatching { MovementReminder.scheduleMeals(context) }
+                            justEatenAt = LocalTime.now().toSecondOfDay() / 60
+                        }
+                        Gap(8.dp)
                         NoopButton(text = "Log", kind = NoopButtonKind.Secondary) { PersonalNav.open(PersonalNav.ROUTE_MOVEMENT) }
                     }
                 }
