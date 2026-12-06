@@ -24,7 +24,7 @@ import com.noop.ui.Palette
  * change between personal builds, so this is the only way to tell on the phone which one is installed.
  * Raise it by one for every build handed over.
  */
-const val PERSONAL_BUILD = 8
+const val PERSONAL_BUILD = 9
 
 /** A selectable pill used for small either/or choices (slot, unit, meal, sport, preset). */
 @Composable
@@ -60,3 +60,16 @@ internal fun personalFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = Palette.accent,
     unfocusedLabelColor = Palette.textTertiary,
 )
+
+/**
+ * The small capitals heading every personal card opens with, on Today and on the fork's own screens,
+ * so that a card reads the same wherever it appears.
+ */
+@Composable
+internal fun PersonalCardLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: androidx.compose.ui.graphics.Color = Palette.textSecondary,
+) {
+    Text(text.uppercase(), style = NoopType.overline, color = color, modifier = modifier, maxLines = 1)
+}

@@ -266,6 +266,15 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = false),
 )
 
+/**
+ * Fork-only: the handful of destinations the wearer actually opens, pinned above the groups on the More
+ * page. Each also keeps its place in [drawerGroups]; this is a shortcut list, not a move.
+ */
+internal val personalPinned: List<Destination> = listOf(
+    Destination.Live, Destination.BloodPressure, Destination.Movement,
+    Destination.Coach, Destination.Workouts, Destination.Settings,
+)
+
 /** The headers open by default at first run, derived from [drawerGroups.defaultExpanded] (Insights +
  *  Body), so the seed lives in one place and the persistence default can't drift from the UI default. */
 private fun defaultExpandedHeaders(): Set<String> =
@@ -1025,6 +1034,20 @@ private fun MoreScreen(onNavigate: (String) -> Unit) {
         // Mirror the iOS More page: each group is a tappable UPPERCASE overline header (with a disclosure
         // chevron) over a single grouped white NoopCard whose rows are tight (accent icon + title +
         // chevron) and separated by inset hairlines (NOT loose NavigationDrawerItems on the bare surface).
+        // Fork-only: the pinned shortcuts, always open, above the collapsible groups.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Overline("Pinned", color = Palette.textTertiary)
+            NoopCard(padding = 0.dp) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    personalPinned.forEachIndexed { i, dest ->
+                        MoreRow(dest = dest, onClick = { onNavigate(dest.route) })
+                        if (i < personalPinned.lastIndex) {
+                            HorizontalDivider(color = Palette.hairline, modifier = Modifier.padding(start = 50.dp))
+                        }
+                    }
+                }
+            }
+        }
         drawerGroups.forEach { group ->
             val isOpen = expanded[group.header] ?: group.defaultExpanded
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -371,7 +371,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                         .clickable(onClickLabel = "Open My Day") { PersonalNav.open(PersonalNav.ROUTE_MY_DAY) },
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        CardLabel("My Day")
+                        PersonalCardLabel("My Day")
                         Text("Add your supplements", style = NoopType.headline, color = Palette.textPrimary)
                     }
                     Text("›", style = NoopType.title2, color = Palette.textTertiary)
@@ -390,7 +390,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                                 .fillMaxWidth()
                                 .clickable(onClickLabel = "Open My Day") { PersonalNav.open(PersonalNav.ROUTE_MY_DAY) },
                         ) {
-                            CardLabel(
+                            PersonalCardLabel(
                                 (if (due) "Due now" else "Next up") + " · " + MyDayLogic.formatMinute(focus.minute, use24Hour),
                                 color = signal,
                                 modifier = Modifier.weight(1f),
@@ -499,7 +499,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                         .clickable(onClickLabel = "Open blood pressure") { PersonalNav.open(PersonalNav.ROUTE_BLOOD_PRESSURE) },
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        CardLabel("Blood pressure", modifier = Modifier.weight(1f))
+                        PersonalCardLabel("Blood pressure", modifier = Modifier.weight(1f))
                         if (latest != null) {
                             Text(
                                 PersonalTodayLogic.whenLabel(latest.takenAt, today, use24Hour, zone),
@@ -563,7 +563,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
             NoopCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        CardLabel("Movement after meals", modifier = Modifier.weight(1f))
+                        PersonalCardLabel("Movement after meals", modifier = Modifier.weight(1f))
                         MealDots(done = covered, total = MovementLogic.DAILY_TARGET)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -588,18 +588,12 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     }
 }
 
-/** The small capitals heading every personal card opens with. */
-@Composable
-private fun CardLabel(text: String, modifier: Modifier = Modifier, color: Color = Palette.textSecondary) {
-    Text(text.uppercase(), style = NoopType.overline, color = color, modifier = modifier, maxLines = 1)
-}
-
 /** One half-width figure: heading, value and unit, then a line of context beside a 7-day trend. */
 @Composable
 private fun VitalCard(label: String, unit: String, vital: Vital, context: String, modifier: Modifier = Modifier) {
     NoopCard(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            CardLabel(label)
+            PersonalCardLabel(label)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     vital.current?.let { Math.round(it).toString() } ?: "–",

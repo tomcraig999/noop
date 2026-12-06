@@ -55,4 +55,12 @@ class BottomBarTabsTest {
     fun everyTabHasALabelResource() {
         assertTrue(barTabs.all { it.labelRes != 0 })
     }
+
+    /** Fork-only: a pinned shortcut must point at a destination the groups still hold, and only once. */
+    @Test
+    fun pinnedShortcutsAreDistinctAndStillListedInTheirGroups() {
+        val grouped = drawerGroups.flatMap { it.items }.toSet()
+        assertEquals(personalPinned.distinct().size, personalPinned.size)
+        assertTrue(personalPinned.all { it in grouped })
+    }
 }

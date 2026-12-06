@@ -278,7 +278,7 @@ private fun MovementSummaryCard(
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("After-meal movement", style = NoopType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                PersonalCardLabel("After-meal movement", modifier = Modifier.weight(1f))
                 Text(
                     "$covered of ${MovementLogic.DAILY_TARGET} today",
                     style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
@@ -354,15 +354,12 @@ private fun SlotCard(
         else -> null
     }
     NoopCard(tint = tint) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(view.slot.label, style = NoopType.headline, color = Palette.textPrimary)
-                Text(
-                    "  ·  " + MyDayLogic.formatMinute(view.minute, use24Hour),
-                    style = NoopType.subhead,
-                    color = Palette.textTertiary,
+                PersonalCardLabel(
+                    view.slot.label + " · " + MyDayLogic.formatMinute(view.minute, use24Hour),
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.weight(1f))
                 Text(
                     statusLabel,
                     style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold),
@@ -457,7 +454,7 @@ private fun StackEditor(
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("Add a supplement", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("Add a supplement")
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.take(60) },
@@ -498,7 +495,7 @@ private fun StackEditor(
     if (config.supplements.isNotEmpty()) {
         NoopCard {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
-                Text("My stack", style = NoopType.headline, color = Palette.textPrimary)
+                PersonalCardLabel("My stack")
                 for (s in DaySlot.entries.flatMap { config.inSlot(it) }) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -536,7 +533,7 @@ private fun StackEditor(
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("Blood pressure", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("Blood pressure")
             SettingsToggleRow(
                 title = "Morning reading",
                 detail = "Adds a blood pressure reading to the Morning slot.",
@@ -558,7 +555,7 @@ private fun StackEditor(
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("Reminders", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("Reminders")
             SettingsToggleRow(
                 title = "Remind me at each slot",
                 detail = "One notification per slot, with a Mark taken button. Skipped if the slot is already done.",

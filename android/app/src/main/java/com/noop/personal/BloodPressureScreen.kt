@@ -130,7 +130,7 @@ fun BloodPressureScreen(viewModel: AppViewModel) {
             if (sysSeries.size >= 2) {
                 NoopCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text("Last $TREND_DAYS days", style = NoopType.headline, color = Palette.textPrimary)
+                        PersonalCardLabel("Last $TREND_DAYS days")
                         MultiLineChart(
                             series = listOf(
                                 LineSeries(sysSeries, Palette.accent),
@@ -155,7 +155,7 @@ fun BloodPressureScreen(viewModel: AppViewModel) {
             if (readings.isNotEmpty()) {
                 NoopCard {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text("Recent readings", style = NoopType.headline, color = Palette.textPrimary)
+                        PersonalCardLabel("Recent readings")
                         for (reading in readings.take(RECENT_COUNT)) {
                             ReadingRow(
                                 reading = reading,
@@ -231,7 +231,7 @@ private fun LogCard(
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("Log a reading", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("Log a reading")
             NumberRow(sys, { sys = it }, dia, { dia = it }, pulse, { pulse = it })
 
             SettingsToggleRow(
@@ -355,7 +355,7 @@ private fun SummaryCard(
                 )
                 return@Column
             }
-            Text("Latest", style = NoopType.subhead, color = Palette.textTertiary)
+            PersonalCardLabel("Latest reading")
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     "${latest.systolic}/${latest.diastolic}",
@@ -412,7 +412,7 @@ private fun TargetCard(target: BpTarget, onChange: (BpTarget) -> Unit) {
     var dia by remember { mutableStateOf(if (target.diastolic > 0) target.diastolic.toString() else "") }
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("My target", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("My target")
             Text(
                 "Optional. Enter the upper limit you want to stay at or under, such as one agreed with your doctor. " +
                     "The app has no built-in ranges and judges nothing on its own.",

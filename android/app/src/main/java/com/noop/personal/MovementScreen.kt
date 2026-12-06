@@ -243,7 +243,7 @@ private fun AfterMealCard(covered: Set<Meal>, streak: Int, onJustEaten: () -> Un
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("After meals", style = NoopType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                PersonalCardLabel("After meals", modifier = Modifier.weight(1f))
                 Text(
                     "${covered.size} of ${MovementLogic.DAILY_TARGET} today",
                     style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
@@ -292,7 +292,7 @@ private fun QuickLogCard(
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("Quick log", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("Quick log")
             Text(
                 "Short bursts that aren't a full workout. Pick one, adjust the amount, save.",
                 style = NoopType.subhead,
@@ -399,7 +399,7 @@ private fun SessionCard(
     NoopCard(tint = if (session != null) Palette.accent else null) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             if (session == null) {
-                Text("Start a session", style = NoopType.headline, color = Palette.textPrimary)
+                PersonalCardLabel("Start a session")
                 Text(
                     "For anything longer than a quick burst. It's saved as a normal workout when you finish.",
                     style = NoopType.subhead,
@@ -498,7 +498,7 @@ private fun SettingsCards(
 ) {
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("After-meal nudges", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("After-meal nudges")
             SettingsToggleRow(
                 title = "Nudge me after meals",
                 detail = "A notification shortly after each meal, with buttons to log from it. Skipped if you've already moved.",
@@ -550,7 +550,7 @@ private fun SettingsCards(
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("Session reminder", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("Session reminder")
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("Ask if I've finished after", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
                 StepperField(
@@ -573,7 +573,7 @@ private fun SettingsCards(
     var unit by remember { mutableStateOf(MoveUnit.REPS) }
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("Your own quick-log types", style = NoopType.headline, color = Palette.textPrimary)
+            PersonalCardLabel("Your own quick-log types")
             for (preset in config.customPresets) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(
