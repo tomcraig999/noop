@@ -1754,6 +1754,11 @@ fun TodayScreen(
                                     )
                                 }
                             }
+                            // Fork-only: the personal cards (live heart rate, My Day, blood pressure) sit
+                            // directly under the scores and travel with this section. Today only.
+                            if (selectedDayOffset == 0) {
+                                com.noop.personal.PersonalTodayCards(viewModel)
+                            }
                         }
                         // LIVE SESSIONS (beta): the compact "Start session · BETA" entry. Today only
                         // (offset 0 — a session is a now-thing), gated on the Settings beta flag; a RUNNING

@@ -28,14 +28,19 @@ class BottomBarTabsTest {
     }
 
     /**
-     * iOS carries Today, Trends, Sleep, Coach, then More, which the bar appends itself. This fork adds
-     * its Android-only My Day tab in second place, so the two bars deliberately differ by that one tab.
+     * iOS carries Today, Trends, Sleep, Coach, then More, which the bar appends itself. This fork's bar
+     * differs on purpose: its Android-only My Day tab sits second, and Coach moves back under More so
+     * the bar stays at five slots.
      */
     @Test
-    fun theBarCarriesTheIOSTabsPlusTheForkOnlyMyDayTab() {
+    fun theBarIsTodayMyDayTrendsSleepWithCoachUnderMore() {
         assertEquals(
-            listOf(Destination.Today, Destination.MyDay, Destination.Trends, Destination.Sleep, Destination.Coach),
+            listOf(Destination.Today, Destination.MyDay, Destination.Trends, Destination.Sleep),
             barTabs.map { it.dest },
+        )
+        assertTrue(
+            "Coach must stay reachable from More",
+            drawerGroups.any { group -> Destination.Coach in group.items },
         )
     }
 

@@ -247,6 +247,8 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         // same destination in two places at once, which is the duplication the note above says this
         // list exists to avoid. (#2218)
         Destination.InsightsHub, Destination.Intelligence,
+        // Fork-only: Coach lives here again (see the note at [barTrailingTabs]).
+        Destination.Coach,
         Destination.Insights, Destination.Explore, Destination.Compare,
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
@@ -601,6 +603,8 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
         ) { inner ->
             // Fork-only: lets a workout started on the Workouts screen get the "still exercising?" check.
             com.noop.personal.NativeWorkoutWatcher(viewModel)
+            // Fork-only: lets the personal cards on Today navigate without new screen parameters.
+            com.noop.personal.PersonalNavBinder { route -> nav.navigateTopLevel(route) }
             NavHost(
                 navController = nav,
                 startDestination = Destination.Today.route,
@@ -1143,7 +1147,10 @@ internal val barTrailingTabs = listOf(
     // the More list while the comment above claimed the two bars matched. AutoAwesome is the sparkles
     // glyph iOS uses, and the same one the More row already shows, so the entry a wearer has learned
     // keeps its face when it moves up.
-    BarTab(Destination.Coach, Icons.Filled.AutoAwesome, R.string.nav_coach),
+    //
+    // Fork-only: Coach is back under More > Insights. This fork's My Day tab takes a bar slot, and six
+    // tabs do not fit, so the bar is Today, My Day, Trends, Sleep, More. [barTrailingTabsFor] still
+    // filters on the Coach switch; with Coach absent from this list it is simply a no-op.
 )
 
 /**
