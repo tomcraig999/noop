@@ -96,13 +96,13 @@ fun QuickLogCard(viewModel: AppViewModel) {
             }
             AnimatedVisibility(visible = form == QuickForm.RECOVERY) {
                 RecoveryForm(
+                    onStart = { kind ->
+                        form = QuickForm.NONE
+                        message = startRecovery(viewModel, kind)
+                    },
                     onSave = { session ->
                         form = QuickForm.NONE
-                        message = "${session.kind.label} saved, ${session.minutes} min. Its heart rate is left out of Effort."
-                        scope.launch {
-                            withContext(Dispatchers.IO) { MovementActions.logRecovery(MovementStore.get(context), viewModel.repo, session) }
-                            viewModel.personalRescore()
-                        }
+                        message = saveRecovery(viewModel, session)
                     },
                 )
             }
@@ -148,9 +148,29 @@ internal fun NapForm(onSave: (start: Long, end: Long) -> Unit) {
     }
 }
 
-/** Which heat session, how long it lasted and when it ended, then save. */
+/**
+ * Starts tracking [kind] through the app's own workout tracker and opens Workouts, where it is ended
+ * like any other session. Returns the line to show.
+ */
+internal fun startRecovery(viewModel: AppViewModel, kind: RecoveryKind): String {
+    if (viewModel.activeWorkout.value != null) return "Something is already being tracked. End it on the Workouts screen first."
+    val sport = com.noop.analytics.WorkoutSport.all.firstOrNull { it.name == kind.label }
+        ?: return "${kind.label} is missing from the activity list."
+    viewModel.startWorkout(sport, gpsEnabled = false)
+    PersonalNav.open(com.noop.ui.Destination.Workouts.route)
+    return "${kind.label} started. End it on the Workouts screen."
+}
+
+/** Saves a heat session that has already finished as a workout row. Returns the line to show. */
+internal fun saveRecovery(viewModel: AppViewModel, session: RecoverySession): String {
+    val row = RecoveryActivities.row(session) ?: return "That is too short to save."
+    viewModel.saveManualWorkout(row)
+    return "${session.kind.label} saved to Workouts, ${session.minutes} min. Its heart rate is left out of Effort."
+}
+
+/** Which heat session; then either start tracking it now, or log one that has already finished. */
 @Composable
-internal fun RecoveryForm(onSave: (RecoverySession) -> Unit) {
+internal fun RecoveryForm(onStart: (RecoveryKind) -> Unit, onSave: (RecoverySession) -> Unit) {
     var kind by remember { mutableStateOf(RecoveryKind.SAUNA) }
     var minutes by remember { mutableStateOf(RecoveryLogic.DEFAULT_MINUTES) }
     var finishedAgo by remember { mutableStateOf(0) }
@@ -160,6 +180,8 @@ internal fun RecoveryForm(onSave: (RecoverySession) -> Unit) {
                 PersonalChip(option.label, selected = option == kind, modifier = Modifier.weight(1f)) { kind = option }
             }
         }
+        NoopButton(text = "Start ${kind.label.lowercase()} now", fullWidth = true) { onStart(kind) }
+        Text("Or log one that has already finished:", style = NoopType.caption, color = Palette.textTertiary)
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Lasted", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
             StepperField(
@@ -178,28 +200,8 @@ internal fun RecoveryForm(onSave: (RecoverySession) -> Unit) {
                 onPlus = { finishedAgo = (finishedAgo - RecoveryLogic.STEP_MINUTES).coerceAtLeast(0) },
             )
         }
-        NoopButton(text = "Save ${kind.label.lowercase()}", fullWidth = true) {
+        NoopButton(text = "Save finished ${kind.label.lowercase()}", kind = NoopButtonKind.Secondary, fullWidth = true) {
             RecoveryLogic.session(kind, minutes, finishedAgo, System.currentTimeMillis() / 1000L)?.let(onSave)
-        }
-    }
-}
-
-/** A logged heat session as one row with a remove control. */
-@Composable
-internal fun RecoveryRow(session: RecoverySession, onRemove: () -> Unit) {
-    val context = LocalContext.current
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
-        Text(
-            RecoveryLogic.describe(session) { clockText(context, it) },
-            style = NoopType.subhead,
-            color = Palette.textSecondary,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(44.dp).clickable(onClickLabel = "Remove ${session.kind.label}", onClick = onRemove),
-        ) {
-            Icon(Icons.Filled.Close, contentDescription = null, tint = Palette.textTertiary, modifier = Modifier.size(20.dp))
         }
     }
 }

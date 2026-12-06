@@ -1612,6 +1612,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _lastWorkout.value = null
         val startMs = System.currentTimeMillis()
         _activeWorkout.value = ActiveWorkout(startMs = startMs, sport = sport, gpsEnabled = gpsEnabled)
+        // Fork-only: a sauna, steam room or hot bath is left out of Effort from the moment it starts.
+        com.noop.personal.RecoveryActivities.onStarted(sport.name, startMs)
         buzz(1, HapticPrefs.WORKOUT)
         // Workouts & GPS test mode (Test Centre): one session-start line tagged .workouts. Zero-cost when off.
         emitWorkoutsTrace {
@@ -1763,6 +1765,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             _lastWorkout.value = null
+            com.noop.personal.RecoveryActivities.onDiscarded()
             return
         }
         val endMs = System.currentTimeMillis()
@@ -1780,6 +1783,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             _lastWorkout.value = null
+            com.noop.personal.RecoveryActivities.onDiscarded()
             return
         }
         val pausedMs = w.pausedDurationMs + (w.pausedAtMs?.let { endMs - it } ?: 0L)
@@ -1794,6 +1798,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // disagree with its own re-score. Read once here, at save time; the live readout during the
         // session is a transient running estimate and deliberately left alone.
         val restingHR = _today.value?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR
+        // Fork-only: mark a heat session's window before it is scored, so its own Effort leaves the heat out.
+        com.noop.personal.RecoveryActivities.onSaving(w.sport.name, w.startMs / 1000, endMs / 1000)
         val strain = if (samples.size >= 2)
             StrainScorer.strain(samples, maxHR = profileStore.hrMax.toDouble(),
                 restingHR = restingHR, method = NoopPrefs.effortMethod(appContext),
@@ -2123,6 +2129,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val sorted = deduped.sortedByDescending { it.startTs }
             _workouts.value = sorted
+            // Fork-only: the workout list is the record of heat sessions. Rebuild the Effort mask from it,
+            // and re-score when a session was added, edited or deleted since the last load.
+            if (runCatching { com.noop.personal.RecoveryActivities.sync(appContext, repository, sorted) }.getOrDefault(false)) {
+                runCatching { rescoreAfterEdit() }
+            }
             // Post-workout summary (#517) — opt-in, default OFF. The newest session (by start) drives a
             // one-shot Effort + duration + avg-HR notification when it's strictly newer than the last one
             // summarised, so a re-sync of the same backlog never re-fires. Honest timing: a strap-only
@@ -2256,6 +2267,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Save a retroactive / edited manual workout, then reload. [replacing] is the original on edit. */
     fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
+        // Fork-only: a typed-in heat session is masked before its rescore below reads the strap's heart rate.
+        com.noop.personal.RecoveryActivities.onSaving(row.sport, row.startTs, row.endTs)
         viewModelScope.launch {
             runCatching { repository.saveManualWorkout(row, replacing) }
             // #598: rescore the just-added workout from the strap's HR for its window NOW, so its average /

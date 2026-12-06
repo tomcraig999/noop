@@ -103,7 +103,6 @@ fun MovementScreen(viewModel: AppViewModel) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var recoveries by remember { mutableStateOf(store.recoveries()) }
     var cooldown by remember { mutableStateOf<Cooldown?>(null) }
     // Let the live stream go once the check is over, or when the screen is left part-way through.
     val cooling = cooldown?.let { it.untilMs > nowMs } == true
@@ -271,27 +270,14 @@ fun MovementScreen(viewModel: AppViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     PersonalCardLabel("Sauna, steam room, hot bath")
                     Text(
-                        "Recovery, not training: heart rate during these is left out of Effort.",
+                        "Recovery, not training: heart rate during these is left out of Effort. They are also in the Start workout list, and saved sessions appear on the Workouts screen.",
                         style = NoopType.subhead,
                         color = Palette.textSecondary,
                     )
                     RecoveryForm(
-                        onSave = { saved ->
-                            scope.launch {
-                                recoveries = withContext(Dispatchers.IO) { MovementActions.logRecovery(store, viewModel.repo, saved) }
-                                viewModel.personalRescore()
-                                message = "${saved.kind.label} saved, ${saved.minutes} min."
-                            }
-                        },
+                        onStart = { message = startRecovery(viewModel, it) },
+                        onSave = { message = saveRecovery(viewModel, it) },
                     )
-                    for (r in recoveries.sortedByDescending { it.start }.take(6)) {
-                        RecoveryRow(r) {
-                            scope.launch {
-                                recoveries = withContext(Dispatchers.IO) { MovementActions.removeRecovery(store, viewModel.repo, r) }
-                                viewModel.personalRescore()
-                            }
-                        }
-                    }
                 }
             }
 

@@ -21,7 +21,64 @@ class RecoveryAndHrrTest {
     private fun at(day: Int, hour: Int, minute: Int = 0): Long = LocalDateTime.of(2026, 11, day, hour, minute).atZone(zone).toEpochSecond()
 
     @After
-    fun clearMask() = RecoveryMask.set(emptyList())
+    fun clearMask() {
+        RecoveryMask.set(emptyList())
+        RecoveryMask.setLive(null)
+    }
+
+    @Test
+    fun heatSessionsAreInTheStartWorkoutListUnderTheirOwnNames() {
+        val names = com.noop.analytics.WorkoutSport.all.map { it.name }
+        assertTrue(names.containsAll(listOf("Sauna", "Steam room", "Hot bath")))
+        assertEquals("the list still ends on the catch-all", "Other", names.last())
+        assertTrue(com.noop.analytics.WorkoutSport.all.filter { RecoveryActivities.isRecovery(it.name) }.none { it.isDistanceSport })
+        assertEquals(RecoveryKind.STEAM, RecoveryActivities.kindOf(" steam ROOM "))
+        assertNull(RecoveryActivities.kindOf("Running"))
+        assertFalse(RecoveryActivities.isRecovery(null))
+    }
+
+    private fun workout(sport: String, start: Long, end: Long) =
+        com.noop.data.WorkoutRow(deviceId = "my-whoop", startTs = start, endTs = end, sport = sport, source = "manual")
+
+    @Test
+    fun theWorkoutListIsTheRecordAndTheMaskFollowsIt() {
+        val rows = listOf(workout("Sauna", at(3, 18), at(3, 19)), workout("Running", at(3, 7), at(3, 8)))
+        val sessions = RecoveryActivities.sessions(rows)
+        assertEquals(listOf(RecoverySession(RecoveryKind.SAUNA, at(3, 18), at(3, 19))), sessions)
+        assertTrue("first load changes the mask", RecoveryMask.replace(sessions))
+        assertFalse("the same list again does not", RecoveryMask.replace(sessions))
+        assertTrue(RecoveryMask.overlaps(at(3, 18, 30), at(3, 18, 40)))
+        assertFalse("a run is never masked", RecoveryMask.overlaps(at(3, 7), at(3, 8)))
+        assertTrue("deleting the sauna in Workouts changes it back", RecoveryMask.replace(RecoveryActivities.sessions(rows.drop(1))))
+        assertFalse(RecoveryMask.overlaps(at(3, 18, 30), at(3, 18, 40)))
+    }
+
+    @Test
+    fun aSessionBeingTrackedIsMaskedFromItsStartUntilItIsSavedOrDiscarded() {
+        val hr = day(at(3, 18), 125)
+        RecoveryActivities.onStarted("Running", at(3, 18) * 1000L)
+        assertSame("starting a run masks nothing", hr, RecoveryMask.apply(hr, 55.0))
+        RecoveryActivities.onStarted("Sauna", at(3, 18) * 1000L)
+        assertTrue(RecoveryMask.apply(hr, 55.0).filter { it.ts >= at(3, 18) }.all { it.bpm <= 55 })
+        RecoveryActivities.onSaving("Sauna", at(3, 18), at(3, 19))
+        val saved = RecoveryMask.apply(hr, 55.0)
+        assertTrue("once saved, only the session itself is masked", saved.filter { it.ts > at(3, 19) }.all { it.bpm == 58 })
+        assertTrue(saved.filter { it.ts >= at(3, 18) && it.ts < at(3, 19) }.all { it.bpm == 55 })
+        RecoveryMask.set(emptyList())
+        RecoveryActivities.onStarted("Hot bath", at(3, 18) * 1000L)
+        RecoveryActivities.onDiscarded()
+        assertSame(hr, RecoveryMask.apply(hr, 55.0))
+    }
+
+    @Test
+    fun aFinishedSessionLoggedAfterwardsBecomesAnOrdinaryWorkoutRow() {
+        val s = RecoverySession(RecoveryKind.BATH, at(3, 21), at(3, 21, 20))
+        val row = RecoveryActivities.row(s, nowSeconds = at(3, 22))!!
+        assertEquals("Hot bath", row.sport)
+        assertEquals(s.start, row.startTs)
+        assertEquals(s.end, row.endTs)
+        assertNull("a session ending in the future is refused", RecoveryActivities.row(s, nowSeconds = at(3, 20)))
+    }
 
     /** A day of resting heart rate with one hour at [raised] bpm starting at [from]. One sample every 10 s. */
     private fun day(from: Long, raised: Int): List<HrSample> {

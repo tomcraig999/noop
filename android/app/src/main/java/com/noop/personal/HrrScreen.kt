@@ -55,6 +55,7 @@ fun HrrScreen(viewModel: AppViewModel) {
             val workouts = runCatching { viewModel.repo.workoutsUnion(deviceId, now - HRR_LOOKBACK_DAYS * 86_400L, now) }
                 .getOrDefault(emptyList())
                 .filter { it.endTs - it.startTs >= HrrLogic.MIN_WORKOUT_SECONDS && it.endTs <= now - 240L }
+                .filterNot { RecoveryActivities.isRecovery(it.sport) }
                 .sortedByDescending { it.endTs }
                 .take(HRR_MAX_WORKOUTS)
             val rows = ArrayList<HrrRow>()

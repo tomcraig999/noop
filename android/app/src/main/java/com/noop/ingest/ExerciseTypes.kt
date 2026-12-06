@@ -79,6 +79,11 @@ object ExerciseTypes {
      * on our own rows. List the display name + the HC type it falls back to.
      */
     val EXTRA: List<Pair<String, Int>> = listOf(
+        // Fork-only: heat sessions, started and ended like any workout. Saved under their own names; the
+        // fork leaves their heart rate out of Effort (see com.noop.personal.RecoveryActivities).
+        "Sauna" to EX.EXERCISE_TYPE_OTHER_WORKOUT,
+        "Steam room" to EX.EXERCISE_TYPE_OTHER_WORKOUT,
+        "Hot bath" to EX.EXERCISE_TYPE_OTHER_WORKOUT,
         "Padel" to EX.EXERCISE_TYPE_OTHER_WORKOUT,
         // Pickleball (#768): a fast-growing racquet sport HC has no type for → writes as "Other",
         // stays "Pickleball" on our own rows. No route → GPS off.

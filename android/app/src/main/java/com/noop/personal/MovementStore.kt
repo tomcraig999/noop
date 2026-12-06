@@ -62,14 +62,9 @@ class MovementStore(private val prefs: SharedPreferences) {
     /** Every heat session the wearer has logged. */
     fun recoveries(): List<RecoverySession> = RecoveryCodec.decode(prefs.getString(KEY_RECOVERY, null))
 
-    fun saveRecovery(session: RecoverySession) {
-        prefs.edit().putString(KEY_RECOVERY, RecoveryCodec.encode(recoveries() + session, LocalDate.now())).commit()
-        RecoveryMask.set(recoveries())
-    }
-
-    fun removeRecovery(session: RecoverySession) {
-        prefs.edit().putString(KEY_RECOVERY, RecoveryCodec.encode(recoveries().filterNot { it == session }, LocalDate.now())).commit()
-        RecoveryMask.set(recoveries())
+    /** Empties the old preferences list once its sessions have been moved into the workout table. */
+    fun clearRecoveries() {
+        prefs.edit().remove(KEY_RECOVERY).commit()
     }
 
     fun removeMeal(event: MealEvent) {
@@ -184,25 +179,6 @@ object MovementActions {
         store.removeMeal(eaten.event)
         store.clearOverride(eaten.meal)
         runCatching { MovementReminder.scheduleMeals(context) }
-    }
-
-    /** Saves a heat session, writes its journal answer, and returns the updated log. */
-    suspend fun logRecovery(store: MovementStore, repo: WhoopRepository?, session: RecoverySession): List<RecoverySession> {
-        store.saveRecovery(session)
-        syncRecoveryJournal(store, repo, session)
-        return store.recoveries()
-    }
-
-    suspend fun removeRecovery(store: MovementStore, repo: WhoopRepository?, session: RecoverySession): List<RecoverySession> {
-        store.removeRecovery(session)
-        syncRecoveryJournal(store, repo, session)
-        return store.recoveries()
-    }
-
-    private suspend fun syncRecoveryJournal(store: MovementStore, repo: WhoopRepository?, session: RecoverySession) {
-        if (repo == null) return
-        val day = MealInsights.dayKey(session.start)
-        runCatching { repo.upsertJournal(listOf(RecoveryLogic.journalRow(session.kind, store.recoveries(), day))) }
     }
 
     /**

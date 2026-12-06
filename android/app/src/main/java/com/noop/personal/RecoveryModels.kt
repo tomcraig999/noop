@@ -99,10 +99,33 @@ object RecoveryCodec {
  */
 object RecoveryMask {
     @Volatile
-    private var windows: List<LongRange> = emptyList()
+    private var saved: List<LongRange> = emptyList()
+
+    /** Start (epoch seconds) of a heat session being tracked right now; it runs to the latest sample. */
+    @Volatile
+    private var liveFrom: Long? = null
+
+    private val windows: List<LongRange>
+        get() = liveFrom?.let { saved + listOf(it..Long.MAX_VALUE) } ?: saved
 
     fun set(sessions: List<RecoverySession>) {
-        windows = sessions.map { it.start..it.end }
+        saved = sessions.map { it.start..it.end }
+    }
+
+    /** Replaces the saved sessions; true when the set actually changed. */
+    fun replace(sessions: List<RecoverySession>): Boolean {
+        val next = sessions.map { it.start..it.end }
+        val changed = next.toSet() != saved.toSet()
+        saved = next
+        return changed
+    }
+
+    fun add(session: RecoverySession) {
+        saved = saved + listOf(session.start..session.end)
+    }
+
+    fun setLive(startSeconds: Long?) {
+        liveFrom = startSeconds
     }
 
     fun overlaps(start: Long, end: Long): Boolean = windows.any { it.first <= end && it.last >= start }
