@@ -1382,7 +1382,7 @@ class AiCoach(
                 "methodology. You may be given a summary of the user's own wearable data (charge " +
                 "0-100, effort 0-100, rest/sleep and its deep/REM/light breakdown, sleep " +
                 "efficiency, HRV, resting heart rate) and recent workouts. " +
-                "Charge is the daily recovery/readiness score; effort is the day's cardiovascular " +
+                "Charge is the daily recovery/readiness score, which this user's app labels Recovery, and it labels the rest/sleep score Sleep: use the words Recovery and Sleep when you speak to the user. Effort is the day's cardiovascular " +
                 "load. Coach using autoregulation: charge 67-100 = green light to build/push, " +
                 "higher effort is fine; 34-66 = maintain, quality over volume, keep it controlled; " +
                 "0-33 = active recovery only (Zone 2, mobility, extra sleep) and protect against " +

@@ -30,7 +30,13 @@ data class MealComparison(val movedCount: Int, val movedRise: Double?, val still
 }
 
 /** What a night looked like, as far as the meal analysis reads it. Any part may be missing. */
-data class NightMetric(val hrv: Double?, val restingHr: Double?, val sleepMinutes: Double?, val efficiency: Double?)
+data class NightMetric(
+    val hrv: Double?,
+    val restingHr: Double?,
+    val sleepMinutes: Double?,
+    val efficiency: Double?,
+    val recovery: Double? = null,
+)
 
 /** One evening's last meal joined to the night that followed. */
 data class MealNight(
@@ -168,19 +174,24 @@ object MealInsights {
                 late = l
             }
         }
+        return NightSplit(threshold, usesMedian, early.size, late.size, nightRows(early.map { it.night }, late.map { it.night }))
+    }
+
+    /**
+     * The mean of each night figure across two groups of nights, side by side. [withRecovery] adds the
+     * Recovery score as a first row.
+     */
+    fun nightRows(first: List<NightMetric>, second: List<NightMetric>, withRecovery: Boolean = false): List<NightSplitRow> {
         fun row(label: String, unit: String, pick: (NightMetric) -> Double?): NightSplitRow {
-            val a = early.mapNotNull { pick(it.night) }
-            val b = late.mapNotNull { pick(it.night) }
+            val a = first.mapNotNull { pick(it) }
+            val b = second.mapNotNull { pick(it) }
             return NightSplitRow(label, unit, a.takeIf { it.isNotEmpty() }?.average(), a.size, b.takeIf { it.isNotEmpty() }?.average(), b.size)
         }
-        return NightSplit(
-            threshold, usesMedian, early.size, late.size,
-            listOf(
-                row("HRV", "ms") { it.hrv },
-                row("Resting HR", "bpm") { it.restingHr },
-                row("Sleep", "min") { it.sleepMinutes },
-                row("Efficiency", "%") { it.efficiency },
-            ),
+        return (if (withRecovery) listOf(row("Recovery", "%") { it.recovery }) else emptyList()) + listOf(
+            row("HRV", "ms") { it.hrv },
+            row("Resting HR", "bpm") { it.restingHr },
+            row("Sleep", "min") { it.sleepMinutes },
+            row("Efficiency", "%") { it.efficiency },
         )
     }
 

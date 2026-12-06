@@ -15,6 +15,8 @@
     <string name="nav_blood_pressure">Blood pressure</string>
     <string name="nav_movement">Movement</string>
     <string name="nav_meals">Meals</string>
+    <string name="nav_experiments">Experiments</string>
+    <string name="nav_personal_week">My week</string>
     <string name="nav_intelligence">Intelligenza</string>
     <string name="nav_coupled_view">Vista combinata</string>
     <string name="nav_live">In diretta</string>

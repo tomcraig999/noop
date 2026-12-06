@@ -308,6 +308,14 @@ object DataBackup {
                         zip.write(settingsJson.toByteArray(Charsets.UTF_8))
                         zip.closeEntry()
                     }
+                    // Fork-only: the fork's own data (supplement stack, logs, choices) rides as one extra
+                    // entry. Upstream's settings whitelist is untouched; an importer that does not know
+                    // this entry skips it. Before the manifest, which stays last.
+                    runCatching { com.noop.personal.PersonalBackup.export(appContext) }.getOrNull()?.let { personal ->
+                        zip.putNextEntry(ZipEntry(com.noop.personal.PersonalBackup.ENTRY_NAME))
+                        zip.write(personal.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
                     zip.putNextEntry(ZipEntry(MANIFEST_ENTRY_NAME))
                     zip.write(manifestJson.toByteArray(Charsets.UTF_8))
                     zip.closeEntry()
@@ -557,6 +565,9 @@ object DataBackup {
             }
             tempSettings.delete()
         }
+        // Fork-only: restore the fork's own entry, if this backup carries one. After the database and
+        // settings have landed, and never able to fail the restore.
+        runCatching { com.noop.personal.PersonalBackup.restoreFromBackup(appContext, uri) }
 
         rollbackFile.delete()
         tempSqlite.delete()

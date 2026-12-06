@@ -33,8 +33,6 @@ import com.noop.ui.NoopType
 import com.noop.ui.Palette
 import com.noop.ui.ScreenScaffold
 import com.noop.ui.StepperField
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -43,16 +41,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val MEAL_TIME_STEP_MINUTES = 5
-/** How far back the analysis reads. */
-private const val ANALYSIS_DAYS = 120L
 private const val RECENT_ROWS = 8
-
-/** What the screen shows once the strap's history has been read for the logged meals. */
-private data class MealAnalysis(
-    val responses: List<MealResponse>,
-    val unscored: Int,
-    val nights: List<MealNight>,
-)
 
 /**
  * Meals: log when you ate, then see how heart rate behaved afterwards (with and without movement) and
@@ -71,39 +60,9 @@ fun MealsScreen(viewModel: AppViewModel) {
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(meals, recentDays.size) {
-        val entries = store.entries()
         val deviceId = viewModel.activeStrapId
-        val cutoff = LocalDate.now().minusDays(ANALYSIS_DAYS).atStartOfDay(zone).toEpochSecond()
-        val recent = meals.filter { it.at >= cutoff }.sortedBy { it.at }
-        analysis = withContext(Dispatchers.IO) {
-            val responses = ArrayList<MealResponse>()
-            var unscored = 0
-            for (event in recent) {
-                val minutes = runCatching {
-                    viewModel.repo.hrBucketsUnion(
-                        deviceId,
-                        event.at - MealInsights.BASELINE_MINUTES * 60L,
-                        event.at + MealInsights.AFTER_MINUTES * 60L,
-                        bucketSeconds = 60L,
-                    ).map { HrMinute(it.bucket, it.avgBpm) }
-                }.getOrDefault(emptyList())
-                val scored = MealInsights.response(event, minutes, entries)
-                if (scored != null) responses.add(scored) else unscored++
-            }
-            val nightByDay = recentDays.associate {
-                it.day to NightMetric(it.avgHrv, it.restingHr?.toDouble(), it.totalSleepMin, it.efficiency)
-            }
-            // The main sleep of each night, filed under the day it ended on, as the daily rows are.
-            val sleepStartByDay = runCatching {
-                viewModel.repo.sleepSessionsMerged(deviceId, cutoff, System.currentTimeMillis() / 1000L + 86_400L)
-            }.getOrDefault(emptyList())
-                .groupBy { MealInsights.dayKey(it.endTs, zone) }
-                .mapValues { (_, sessions) ->
-                    val main = sessions.maxByOrNull { it.endTs - it.startTs }!!
-                    main.startTsAdjusted ?: main.startTs
-                }
-            MealAnalysis(responses, unscored, MealInsights.nights(recent, nightByDay, sleepStartByDay, zone))
-        }
+        val nights = PersonalData.nights(viewModel.repo, deviceId, recentDays, zone)
+        analysis = PersonalData.meals(viewModel.repo, deviceId, meals, store.entries(), nights, zone)
     }
 
     ScreenScaffold(title = "Meals", subtitle = "When you eat, and what follows") {

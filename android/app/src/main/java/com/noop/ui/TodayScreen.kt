@@ -1688,6 +1688,10 @@ fun TodayScreen(
                     selectedDayOffset == 0 && journalReminderOn
                 TodaySection.ADDED_CARDS ->
                     selectedDayOffset == 0 && enabledHostedCards.isNotEmpty()
+                // Fork-only: today's summary is drawn inside the score card (see the HERO branch), so the
+                // standalone section shows only for a past day, or when the score card itself is hidden.
+                TodaySection.SYNTHESIS ->
+                    selectedDayOffset != 0 || TodaySection.HERO in hiddenSections
                 else -> true
             }
             if (!sectionVisible) return@forEach
@@ -1722,6 +1726,7 @@ fun TodayScreen(
                                     .border(1.dp, Palette.heroBorder.copy(alpha = Palette.heroBorder.alpha * CardAppearance.opacity), RoundedCornerShape(LIQUID_HERO_RADIUS))
                                     .staggeredAppear(stagger),
                             ) {
+                              Column {
                                 ScoreHeroRow(
                                     day = displayMetric,
                                     restScore = restScoreForDay,
@@ -1742,6 +1747,22 @@ fun TodayScreen(
                                     ),
                                     onOpenMetric = onOpenMetric,
                                 )
+                                // Fork-only: on today the plain-English summary sits inside the score card,
+                                // under the rings, and the separate Synthesis section below emits nothing.
+                                if (selectedDayOffset == 0) {
+                                    com.noop.personal.HeroSummary {
+                                        SynthesisHeroCard(
+                                            day = displayMetric,
+                                            recoveryCalibration = recoveryCalibration,
+                                            carriedDay = lastScoredRecoveryDay,
+                                            days = days,
+                                            synthesisExpanded = synthesisExpanded,
+                                            onToggleSynthesis = { synthesisExpanded = !synthesisExpanded },
+                                            onOpenReadiness = { showChargeBreakdown = true },
+                                        )
+                                    }
+                                }
+                              }
                             }
                             // Honest "why is Effort 0?" caption — only when today's Effort is a real
                             // near-zero (HR present but never crossed the cardio zone). Effort accrues over

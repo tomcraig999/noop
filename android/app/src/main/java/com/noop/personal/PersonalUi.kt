@@ -35,7 +35,7 @@ import com.noop.ui.Palette
  * change between personal builds, so this is the only way to tell on the phone which one is installed.
  * Raise it by one for every build handed over.
  */
-const val PERSONAL_BUILD = 11
+const val PERSONAL_BUILD = 12
 
 /** A selectable pill used for small either/or choices (slot, unit, meal, sport, preset). */
 @Composable
@@ -128,3 +128,19 @@ const val PERSONAL_MOTION_MS = 320
 @Composable
 internal fun <T> personalMotion(durationMs: Int = PERSONAL_MOTION_MS): FiniteAnimationSpec<T> =
     if (rememberReduceMotion()) snap() else tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
+
+/** True while a card should draw its content with no surface of its own. Read by NoopCard. */
+val LocalPersonalFlatCard = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * Holds upstream's summary card inside the Today score card: a hairline, then the summary drawn flat,
+ * so the rings and the verdict read as one card.
+ */
+@Composable
+fun HeroSummary(content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+        androidx.compose.material3.HorizontalDivider(color = Palette.hairline)
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 12.dp))
+        androidx.compose.runtime.CompositionLocalProvider(LocalPersonalFlatCard provides true) { content() }
+    }
+}

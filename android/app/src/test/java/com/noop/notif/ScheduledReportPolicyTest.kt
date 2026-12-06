@@ -157,14 +157,14 @@ class ScheduledReportPolicyTest {
     @Test fun morningCopyShowsBothScores() {
         val (title, body) = ScheduledReportPolicy.morningCopy(chargePct = 72, restPct = 88)!!
         assertTrue(title.contains("recap"))
-        assertTrue(body.contains("Charge 72"))
-        assertTrue(body.contains("Rest 88"))
+        assertTrue(body.contains("Recovery 72"))
+        assertTrue(body.contains("Sleep 88"))
     }
 
     @Test fun morningCopyOmitsAbsentRestNeverShowsZero() {
         val (_, body) = ScheduledReportPolicy.morningCopy(chargePct = 60, restPct = null)!!
-        assertTrue(body.contains("Charge 60"))
-        assertFalse(body.contains("Rest"))
+        assertTrue(body.contains("Recovery 60"))
+        assertFalse(body.contains("Sleep"))
     }
 
     @Test fun morningCopyNullWhenNeitherPresent() {

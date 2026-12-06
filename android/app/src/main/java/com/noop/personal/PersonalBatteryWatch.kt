@@ -124,6 +124,9 @@ class PersonalBatteryWorker(context: Context, params: WorkerParameters) : Corout
 
     override suspend fun doWork(): Result {
         runCatching { check(applicationContext) }
+        // The same half-hourly wake-up also writes out the light log and posts the weekly report when due.
+        runCatching { LightLog.flush() }
+        runCatching { PersonalWeekNotifier.maybeNotify(applicationContext) }
         return Result.success()
     }
 

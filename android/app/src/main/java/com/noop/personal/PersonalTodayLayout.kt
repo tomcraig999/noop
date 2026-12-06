@@ -84,6 +84,7 @@ object PersonalTodayLayout {
 /** The personal cards and the fold row, as two list items. Called from the upstream Today list. */
 fun personalTodayItems(scope: LazyListScope, viewModel: AppViewModel) {
     scope.item(key = "personal_today_cards") { PersonalTodayCards(viewModel) }
+    scope.item(key = "personal_today_week") { LinkRow("My week", "Report and experiments ›") { PersonalNav.open(PersonalNav.ROUTE_WEEK) } }
     scope.item(key = "personal_today_fold") { EverythingElseRow() }
 }
 
@@ -166,3 +167,17 @@ object SparklineMath {
 /** Horizontal breathing room between a figure and what sits beside it. */
 @Composable
 internal fun Gap(width: Dp) = Spacer(Modifier.width(width))
+
+/** A one-line card that opens another screen. */
+@Composable
+private fun LinkRow(title: String, trailing: String, onClick: () -> Unit) {
+    NoopCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = "Open $title", onClick = onClick),
+        ) {
+            Text(title, style = NoopType.body, color = Palette.textSecondary, modifier = Modifier.weight(1f))
+            Text(trailing, style = NoopType.caption, color = Palette.textTertiary)
+        }
+    }
+}

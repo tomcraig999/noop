@@ -89,6 +89,18 @@ object PersonalNav {
     const val ROUTE_MOVEMENT = "movement"
     const val ROUTE_LIVE = "live"
     const val ROUTE_MEALS = "meals"
+    const val ROUTE_EXPERIMENTS = "experiments"
+    const val ROUTE_WEEK = "personal_week"
+
+    /** The intent extra a notification uses to name the screen its tap should open. */
+    const val EXTRA_ROUTE = "com.noop.personal.ROUTE"
+    val ROUTES: Set<String> = setOf(
+        ROUTE_MY_DAY, ROUTE_BLOOD_PRESSURE, ROUTE_MOVEMENT, ROUTE_LIVE, ROUTE_MEALS, ROUTE_EXPERIMENTS, ROUTE_WEEK,
+    )
+
+    /** The intent that opens the app at [route]: the ordinary launch intent with the route attached. */
+    fun launchIntent(context: android.content.Context, route: String): android.content.Intent =
+        com.noop.ui.appLaunchIntent(context).putExtra(EXTRA_ROUTE, route)
 
     @Volatile
     private var navigate: ((String) -> Unit)? = null
@@ -106,9 +118,23 @@ object PersonalNav {
 @Composable
 fun PersonalNavBinder(onNavigate: (String) -> Unit) {
     val current by rememberUpdatedState(onNavigate)
+    val activity = LocalContext.current as? androidx.activity.ComponentActivity
     DisposableEffect(Unit) {
         PersonalNav.bind { route -> current(route) }
-        onDispose { PersonalNav.bind(null) }
+        // A tap on one of the fork's notifications carries the screen to open. It arrives on the launch
+        // intent when the app was closed, and as a new intent when it was already running.
+        fun consume(intent: android.content.Intent?) {
+            val route = intent?.getStringExtra(PersonalNav.EXTRA_ROUTE) ?: return
+            intent.removeExtra(PersonalNav.EXTRA_ROUTE)
+            if (route in PersonalNav.ROUTES) current(route)
+        }
+        consume(activity?.intent)
+        val listener = androidx.core.util.Consumer<android.content.Intent> { consume(it) }
+        activity?.addOnNewIntentListener(listener)
+        onDispose {
+            activity?.removeOnNewIntentListener(listener)
+            PersonalNav.bind(null)
+        }
     }
 }
 

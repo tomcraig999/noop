@@ -113,7 +113,7 @@ object MovementReminder {
         ensureChannel(app)
         runCatching {
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            val open = PendingIntent.getActivity(app, REQ_OPEN, appLaunchIntent(app), flags)
+            val open = PendingIntent.getActivity(app, REQ_OPEN, PersonalNav.launchIntent(app, PersonalNav.ROUTE_MOVEMENT), flags)
             val minutes = ((System.currentTimeMillis() - session.startMs) / 60_000L).coerceAtLeast(0)
             val started = MyDayLogic.formatMinute(
                 java.time.Instant.ofEpochMilli(session.startMs).atZone(ZoneId.systemDefault()).toLocalTime().toSecondOfDay() / 60,
@@ -196,7 +196,7 @@ object MovementReminder {
         ensureChannel(app)
         runCatching {
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            val open = PendingIntent.getActivity(app, REQ_OPEN, appLaunchIntent(app), flags)
+            val open = PendingIntent.getActivity(app, REQ_OPEN, PersonalNav.launchIntent(app, PersonalNav.ROUTE_MOVEMENT), flags)
             val streak = MovementLogic.streak(MovementLogic.daysWithAfterMeal(all), today)
             val body = MovementLogic.nudgeBody(streak)
             val builder = NotificationCompat.Builder(app, CHANNEL_ID)

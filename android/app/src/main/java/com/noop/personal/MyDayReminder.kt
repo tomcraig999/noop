@@ -101,7 +101,7 @@ object MyDayReminder {
         ensureChannel(app)
         runCatching {
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            val open = PendingIntent.getActivity(app, OPEN_REQUEST, appLaunchIntent(app), flags)
+            val open = PendingIntent.getActivity(app, OPEN_REQUEST, PersonalNav.launchIntent(app, PersonalNav.ROUTE_MY_DAY), flags)
             val builder = NotificationCompat.Builder(app, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_heart)
                 .setContentTitle(content.title)

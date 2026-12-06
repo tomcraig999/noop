@@ -31,6 +31,8 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -146,6 +148,10 @@ internal enum class Destination(
     Movement("movement", R.string.nav_movement, Icons.Filled.DirectionsWalk),
     // Fork-only: the meal log and what followed each meal (heart rate after eating; last meal and the night).
     Meals("meals", R.string.nav_meals, Icons.Filled.Restaurant),
+    // Fork-only: supplement, blood pressure and evening-light comparisons against the night.
+    Experiments("experiments", R.string.nav_experiments, Icons.Filled.Science),
+    // Fork-only: the week in review with the fork's own figures added.
+    PersonalWeek("personal_week", R.string.nav_personal_week, Icons.Filled.DateRange),
     Intelligence("intelligence", R.string.nav_intelligence, Icons.Filled.Psychology),
     // Optional, default-OFF (task #43): the Coupled view (WHOOP-style day read). Reached ONLY via the
     // Today dashboard "Coupled view" card tap-through, so it is deliberately NOT in any [DrawerGroup].
@@ -252,6 +258,8 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         Destination.InsightsHub, Destination.Intelligence,
         // Fork-only: Coach lives here again (see the note at [barTrailingTabs]).
         Destination.Coach,
+        // Fork-only: the personal weekly report and the experiments view.
+        Destination.PersonalWeek, Destination.Experiments,
         Destination.Insights, Destination.Explore, Destination.Compare,
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
@@ -787,6 +795,8 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 }
                 composable(Destination.Movement.route) { com.noop.personal.MovementScreen(viewModel) }
                 composable(Destination.Meals.route) { com.noop.personal.MealsScreen(viewModel) }
+                composable(Destination.Experiments.route) { com.noop.personal.ExperimentsScreen(viewModel) }
+                composable(Destination.PersonalWeek.route) { com.noop.personal.PersonalWeekScreen(viewModel) }
                 composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
                 composable(Destination.Rhythm.route) {
                     RhythmRoute(viewModel)

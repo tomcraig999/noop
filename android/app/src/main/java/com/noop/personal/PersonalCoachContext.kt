@@ -3,6 +3,7 @@ package com.noop.personal
 import android.content.Context
 import com.noop.analytics.LabMarkerCategory
 import com.noop.data.WhoopRepository
+import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -33,6 +34,15 @@ object PersonalCoachContext {
         }.getOrDefault(emptyList())
         val myDay = MyDayStore.get(app)
         val movement = MovementStore.get(app)
+        // Meal figures, when enough meals have been logged for them to say anything.
+        val mealLines = runCatching {
+            val zone = ZoneId.systemDefault()
+            val deviceId = (app as? com.noop.NoopApplication)?.activeDeviceId ?: BP_DEVICE_ID
+            val days = kotlinx.coroutines.withTimeoutOrNull(4_000L) { repo.recentDaysMergedFlow(deviceId).first() }.orEmpty()
+            val nights = PersonalData.nights(repo, deviceId, days, zone)
+            val analysis = PersonalData.meals(repo, deviceId, movement.meals(), movement.entries(), nights, zone)
+            mealLines(MealInsights.compare(analysis.responses), MealInsights.split(analysis.nights))
+        }.getOrDefault(emptyList())
         return text(
             readings = readings,
             target = BpPrefs(app).target(),
@@ -40,7 +50,33 @@ object PersonalCoachContext {
             takenLog = myDay.log(),
             moveEntries = movement.entries(),
             today = LocalDate.now(),
+            mealLines = mealLines,
         )
+    }
+
+    /**
+     * The meal figures as plain lines, only where each side has enough behind it to be shown. Empty
+     * when neither comparison is ready, so the Coach is never handed a figure the screen withholds.
+     */
+    fun mealLines(comparison: MealComparison, split: NightSplit?): List<String> {
+        val lines = ArrayList<String>()
+        if (comparison.ready) {
+            lines.add(
+                "Heart rate over the 2 hours after eating, against the half hour before: " +
+                    "${MealInsights.signedBpm(comparison.movedRise!!)} when followed by movement (${comparison.movedCount} meals), " +
+                    "${MealInsights.signedBpm(comparison.stillRise!!)} when not (${comparison.stillCount} meals).",
+            )
+        }
+        if (split != null) {
+            val gap = MealInsights.gapText(split.thresholdMinutes)
+            for (row in split.rows.filter { it.ready }) {
+                lines.add(
+                    "${row.label}: ${MealInsights.figure(row.early, row.unit)} on nights the last meal ended $gap or more before sleep " +
+                        "(${row.earlyCount} nights), ${MealInsights.figure(row.late, row.unit)} when it ended later (${row.lateCount} nights).",
+                )
+            }
+        }
+        return lines
     }
 
     /** Pure builder, so the wording and the arithmetic are unit-testable. */
@@ -52,8 +88,15 @@ object PersonalCoachContext {
         moveEntries: List<MoveEntry>,
         today: LocalDate,
         zone: ZoneId = ZoneId.systemDefault(),
+        mealLines: List<String> = emptyList(),
     ): String? {
         val sections = ArrayList<String>()
+        if (mealLines.isNotEmpty()) {
+            sections.add(
+                "Meals (times the user logged; these are averages over their own days and show association, not cause):\n" +
+                    mealLines.joinToString("\n") { "  • $it" },
+            )
+        }
 
         // --- Blood pressure: 7-day morning / evening averages and a 30-day average ---
         val week = BpLogic.lastDays(today, 7).toSet()

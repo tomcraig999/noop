@@ -191,6 +191,12 @@ fun NoopCard(
     tint: Color? = null,
     content: @Composable () -> Unit,
 ) {
+    // Fork-only: inside the Today score card the summary is drawn without a surface of its own, so the
+    // two read as one card (see com.noop.personal.HeroSummary).
+    if (com.noop.personal.LocalPersonalFlatCard.current) {
+        Box(modifier = modifier.fillMaxWidth()) { content() }
+        return
+    }
     val shape = RoundedCornerShape(Metrics.cardRadius)
     Box(
         modifier = modifier

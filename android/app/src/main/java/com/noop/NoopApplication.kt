@@ -67,6 +67,7 @@ class NoopApplication : Application() {
         // Fork-only: whether Today's "Everything else" fold is open.
         com.noop.personal.PersonalTodayLayout.init(this)
         com.noop.personal.PersonalLook.init(this)
+        com.noop.personal.LightLog.init(this)
         // Fork-only: the connection-independent battery check (see PersonalBatteryWatch).
         com.noop.personal.PersonalBatteryWorker.ensureScheduled(this)
     }

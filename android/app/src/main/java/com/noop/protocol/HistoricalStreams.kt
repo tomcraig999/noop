@@ -1108,6 +1108,10 @@ fun extractHistoricalStreams(
                 // negative and straight into the #547 drop below — silently, on Android only. See [histU32].
                 val ts = p.longOrNull("unix")?.let { correctedWall(it) } ?: continue
 
+                // Fork-only instrumentation: bank the ambient-light word for the evening light log. Reads
+                // the frame directly, adds nothing to the decoded map, and is inert until the app starts it.
+                com.noop.personal.LightLog.offer(family, p.intOrNull("hist_version"), frame, ts)
+
                 // skip startup hr=0 (matches Swift `bpm != 0`).
                 p.intOrNull("heart_rate")?.let { bpm -> if (bpm != 0) hr.add(HrRow(ts, bpm)) }
 
