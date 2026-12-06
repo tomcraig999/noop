@@ -618,6 +618,13 @@ class AiCoach(
             }
         }
 
+        // Fork-only: the wearer's own blood pressure, supplement and movement summary, under this
+        // block's same opt-in. Null in tests and until the Application binds it.
+        runCatching { com.noop.personal.PersonalCoachContext.block(repo) }.getOrNull()?.let { personal ->
+            if (sb.isNotEmpty()) sb.append("\n")
+            sb.append(personal)
+        }
+
         return sb.toString().trim().takeIf { it.isNotEmpty() }
     }
 

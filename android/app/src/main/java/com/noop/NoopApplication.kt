@@ -63,6 +63,7 @@ class NoopApplication : Application() {
         // fire, so this covers a first launch after install or update, where nothing has armed them yet.
         runCatching { com.noop.personal.MyDayReminder.reschedule(this) }
         runCatching { com.noop.personal.MovementReminder.rescheduleAll(this) }
+        com.noop.personal.PersonalCoachContext.init(this)
     }
 
     /** Process-wide Room-backed store. One instance shared by the UI and the background service. */
