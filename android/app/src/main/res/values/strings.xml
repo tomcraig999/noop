@@ -18,6 +18,7 @@
     <!-- Fork-only label. Carried in English in every locale file so the locale-coverage tests and lint stay satisfied. -->
     <string name="nav_my_day">My Day</string>
     <string name="nav_blood_pressure">Blood pressure</string>
+    <string name="nav_movement">Movement</string>
     <string name="nav_intelligence">Intelligence</string>
     <string name="nav_coupled_view">Coupled view</string>
     <string name="nav_live">Live</string>

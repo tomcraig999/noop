@@ -82,7 +82,11 @@ private const val SLOT_TIME_STEP_MINUTES = 15
 private const val ADHERENCE_DAYS = 7
 
 @Composable
-fun MyDayScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}) {
+fun MyDayScreen(
+    viewModel: AppViewModel,
+    onOpenBloodPressure: () -> Unit = {},
+    onOpenMovement: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { MyDayStore.get(context) }
@@ -112,8 +116,16 @@ fun MyDayScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}) {
         }.getOrDefault(emptyList())
     }
 
+    // Movement lives in its own store; My Day shows a summary card and the "I've just eaten" button.
+    val movementStore = remember { MovementStore.get(context) }
+    var moveEntries by remember { mutableStateOf(movementStore.entries()) }
+    var moveSession by remember { mutableStateOf(movementStore.session()) }
+    var moveMessage by remember { mutableStateOf<String?>(null) }
+
     fun reload() {
         bpReloadKey++
+        moveEntries = movementStore.entries()
+        moveSession = movementStore.session()
         today = LocalDate.now()
         log = store.log()
         taken = log[today.toString()]?.keys.orEmpty()
@@ -211,6 +223,19 @@ fun MyDayScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}) {
                 }
             }
 
+            MovementSummaryCard(
+                covered = MovementLogic.mealsCovered(MovementLogic.entriesOn(moveEntries, todayKey)).size,
+                streak = MovementLogic.streak(MovementLogic.daysWithAfterMeal(moveEntries), today),
+                sessionSport = moveSession?.sport,
+                message = moveMessage,
+                onOpen = onOpenMovement,
+                onJustEaten = {
+                    val meal = MovementActions.justEaten(movementStore)
+                    MovementReminder.scheduleMeals(context)
+                    moveMessage = "${meal.label} noted."
+                },
+            )
+
             NoopButton(
                 text = if (editing) "Done editing" else "Edit my stack",
                 kind = NoopButtonKind.Secondary,
@@ -229,6 +254,53 @@ fun MyDayScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}) {
                     },
                     onChange = { saveConfig(it) },
                 )
+            }
+
+            Text(
+                "Personal build $PERSONAL_BUILD",
+                style = NoopType.footnote,
+                color = Palette.textTertiary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MovementSummaryCard(
+    covered: Int,
+    streak: Int,
+    sessionSport: String?,
+    message: String?,
+    onOpen: () -> Unit,
+    onJustEaten: () -> Unit,
+) {
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("After-meal movement", style = NoopType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                Text(
+                    "$covered of ${MovementLogic.DAILY_TARGET} today",
+                    style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (covered >= MovementLogic.DAILY_TARGET) Palette.statusPositive else Palette.textSecondary,
+                )
+            }
+            if (streak > 0) {
+                Text(
+                    if (streak == 1) "1 day in a row" else "$streak days in a row",
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
+            }
+            if (sessionSport != null) {
+                Text("$sessionSport session in progress", style = NoopType.subhead, color = Palette.accent)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                NoopButton(text = "Log movement", onClick = onOpen)
+                NoopButton(text = "I've just eaten", kind = NoopButtonKind.Secondary, onClick = onJustEaten)
+            }
+            if (message != null) {
+                Text(message, style = NoopType.subhead, color = Palette.statusPositive)
             }
         }
     }

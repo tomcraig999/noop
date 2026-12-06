@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -140,6 +141,8 @@ internal enum class Destination(
     MyDay("my_day", R.string.nav_my_day, Icons.Filled.Checklist),
     // Fork-only: the manual blood pressure log. Listed under More > Body and opened from My Day.
     BloodPressure("blood_pressure", R.string.nav_blood_pressure, Icons.Filled.MonitorHeart),
+    // Fork-only: quick movement, after-meal nudges and a start/finish session. More > Body and My Day.
+    Movement("movement", R.string.nav_movement, Icons.Filled.DirectionsWalk),
     Intelligence("intelligence", R.string.nav_intelligence, Icons.Filled.Psychology),
     // Optional, default-OFF (task #43): the Coupled view (WHOOP-style day read). Reached ONLY via the
     // Today dashboard "Coupled view" card tap-through, so it is deliberately NOT in any [DrawerGroup].
@@ -248,7 +251,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
         Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
-        Destination.LabBook, Destination.BloodPressure, Destination.Stress, Destination.Breathe, Destination.Intervals,
+        Destination.LabBook, Destination.BloodPressure, Destination.Movement, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
     DrawerGroup("Data", R.string.more_group_data, listOf(
@@ -596,6 +599,8 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 }
             },
         ) { inner ->
+            // Fork-only: lets a workout started on the Workouts screen get the "still exercising?" check.
+            com.noop.personal.NativeWorkoutWatcher(viewModel)
             NavHost(
                 navController = nav,
                 startDestination = Destination.Today.route,
@@ -761,8 +766,10 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                     com.noop.personal.MyDayScreen(
                         viewModel,
                         onOpenBloodPressure = { nav.navigateTopLevel(Destination.BloodPressure.route) },
+                        onOpenMovement = { nav.navigateTopLevel(Destination.Movement.route) },
                     )
                 }
+                composable(Destination.Movement.route) { com.noop.personal.MovementScreen(viewModel) }
                 composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
                 composable(Destination.Rhythm.route) {
                     RhythmRoute(viewModel)

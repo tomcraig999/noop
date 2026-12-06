@@ -381,6 +381,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- Fork-only: Movement reminders (the check on a session left running, and the after-meal
+             nudges) with their notification actions, plus BOOT_COMPLETED to re-arm. Not exported. -->
+        <receiver
+            android:name="com.noop.personal.MovementReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Shares the strap log (a cache file) for bug reports. Not exported; read access is granted
              per-share via FLAG_GRANT_READ_URI_PERMISSION. Authority is applicationId-scoped so the
              full + demo flavors don't collide. -->
