@@ -38,15 +38,16 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 
-private enum class QuickForm { NONE, NAP, RECOVERY }
+private enum class QuickForm { NONE, NAP }
 
 internal fun clockText(context: Context, seconds: Long, zone: ZoneId = ZoneId.systemDefault()): String =
     MyDayLogic.formatMinute(Instant.ofEpochSecond(seconds).atZone(zone).toLocalTime().toSecondOfDay() / 60, ClockPrefs.uses24Hour(context))
 
 /**
- * Today's quick log: the three things worth recording the moment they happen. "Just eaten" is a
- * single tap with nothing to choose (the meal is taken from the time of day) and can be nudged
- * earlier or undone from the line that confirms it. A nap and a heat session each open a two-line form.
+ * Today's quick log: two things worth recording the moment they happen. "Just eaten" is a single tap
+ * with nothing to choose (the meal is taken from the time of day) and can be nudged earlier or undone
+ * from the line that confirms it. A nap opens a two-line form. Heat sessions are started from the
+ * app's own Start workout list, not from here.
  */
 @Composable
 fun QuickLogCard(viewModel: AppViewModel) {
@@ -60,16 +61,13 @@ fun QuickLogCard(viewModel: AppViewModel) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             PersonalCardLabel("Quick log")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NoopButton(text = "Just eaten", modifier = Modifier.weight(1.3f)) {
+                NoopButton(text = "Just eaten", modifier = Modifier.weight(1f)) {
                     eaten = MovementActions.justEatenNow(context)
                     message = null
                     form = QuickForm.NONE
                 }
                 NoopButton(text = "Nap", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
                     form = if (form == QuickForm.NAP) QuickForm.NONE else QuickForm.NAP
-                }
-                NoopButton(text = "Sauna", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
-                    form = if (form == QuickForm.RECOVERY) QuickForm.NONE else QuickForm.RECOVERY
                 }
             }
 
@@ -91,18 +89,6 @@ fun QuickLogCard(viewModel: AppViewModel) {
                         form = QuickForm.NONE
                         message = "Nap saved, ${clockText(context, start)} to ${clockText(context, end)}. It appears on the Sleep screen."
                         scope.launch { viewModel.addManualNap(start, end) }
-                    },
-                )
-            }
-            AnimatedVisibility(visible = form == QuickForm.RECOVERY) {
-                RecoveryForm(
-                    onStart = { kind ->
-                        form = QuickForm.NONE
-                        message = startRecovery(viewModel, kind)
-                    },
-                    onSave = { session ->
-                        form = QuickForm.NONE
-                        message = saveRecovery(viewModel, session)
                     },
                 )
             }
