@@ -1,6 +1,9 @@
 package com.noop.personal
 
 import android.content.Context
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -12,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
@@ -32,6 +38,7 @@ import com.noop.ui.NoopCard
 import com.noop.ui.NoopType
 import com.noop.ui.Palette
 import com.noop.ui.TodaySection
+import com.noop.ui.rememberReduceMotion
 
 /**
  * How this fork arranges Today. The scores and the plain-English summary lead, the personal cards
@@ -116,6 +123,12 @@ internal fun Sparkline(
     height: Dp = 36.dp,
     color: Color = Palette.textSecondary,
 ) {
+    // Drawn in from left to right the first time it appears; the dot lands once the line has arrived.
+    val reduceMotion = rememberReduceMotion()
+    val reveal = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) reveal.animateTo(1f, tween(durationMillis = 700, easing = FastOutSlowInEasing))
+    }
     Canvas(modifier = modifier.size(width, height).clearAndSetSemantics { contentDescription = description }) {
         val points = SparklineMath.points(values, size.width, size.height, inset = 4.dp.toPx())
         if (points.size < 2) return@Canvas
@@ -123,8 +136,12 @@ internal fun Sparkline(
             moveTo(points.first().first, points.first().second)
             points.drop(1).forEach { lineTo(it.first, it.second) }
         }
-        drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(color, radius = 3.dp.toPx(), center = Offset(points.last().first, points.last().second))
+        clipRect(right = size.width * reveal.value) {
+            drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        if (reveal.value >= 0.98f) {
+            drawCircle(color, radius = 3.dp.toPx(), center = Offset(points.last().first, points.last().second))
+        }
     }
 }
 

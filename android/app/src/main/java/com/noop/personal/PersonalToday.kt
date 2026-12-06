@@ -1,5 +1,13 @@
 package com.noop.personal
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -361,8 +370,19 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
 
         // Next up: the one thing due now or next. Folds to a single ticked line once the day is done.
+        val stage = when {
+            views.isEmpty() -> STAGE_SETUP
+            focus != null -> STAGE_FOCUS
+            else -> STAGE_DONE
+        }
+        val fade = personalMotion<Float>()
+        AnimatedContent(
+            targetState = stage,
+            transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) },
+            label = "next-up",
+        ) { shown ->
         when {
-            views.isEmpty() -> NoopCard {
+            shown == STAGE_SETUP -> NoopCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -377,7 +397,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                     Text("›", style = NoopType.title2, color = Palette.textTertiary)
                 }
             }
-            focus != null -> {
+            shown == STAGE_FOCUS && focus != null -> {
                 val due = focus.status == SlotStatus.DUE
                 val signal = if (due) Palette.statusWarning else Palette.accent
                 val names = focus.remaining.map { it.name } +
@@ -457,6 +477,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                     Text("›", style = NoopType.title2, color = Palette.textTertiary)
                 }
             }
+        }
         }
 
         // Live heart rate: one slim row, one tap to the Live screen.
@@ -611,11 +632,13 @@ private fun VitalCard(label: String, unit: String, vital: Vital, context: String
     }
 }
 
-/** One dot per meal, filled for each meal already followed by some movement. */
+/** One dot per meal, filled for each meal already followed by some movement. A dot fills in as its
+ *  meal is covered. */
 @Composable
 private fun MealDots(done: Int, total: Int) {
     val filled = Palette.accent
     val empty = Palette.hairlineStrong
+    val level by animateFloatAsState(targetValue = done.toFloat(), animationSpec = personalMotion(), label = "meal-dots")
     Canvas(
         modifier = Modifier
             .size(width = (total * 12 + (total - 1) * 6).dp, height = 12.dp)
@@ -623,27 +646,56 @@ private fun MealDots(done: Int, total: Int) {
     ) {
         val r = 6.dp.toPx()
         repeat(total) { i ->
-            drawCircle(if (i < done) filled else empty, radius = r, center = Offset(r + i * 18.dp.toPx(), r))
+            val t = (level - i).coerceIn(0f, 1f)
+            drawCircle(lerp(empty, filled, t), radius = r, center = Offset(r + i * 18.dp.toPx(), r))
         }
     }
 }
 
-/** The filled tick shown when the day's list is complete. */
+/** The filled tick shown when the day's list is complete. It grows in, then the tick is drawn. */
 @Composable
 private fun DoneTick() {
     val fill = Palette.accent
     val mark = Palette.surfaceInset
+    val reduceMotion = rememberReduceMotion()
+    val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) progress.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+    }
     Canvas(modifier = Modifier.size(28.dp).clearAndSetSemantics {}) {
-        drawCircle(fill)
+        val p = progress.value
         val w = size.width
-        val path = Path().apply {
-            moveTo(w * 0.29f, w * 0.52f)
-            lineTo(w * 0.43f, w * 0.66f)
-            lineTo(w * 0.71f, w * 0.34f)
+        drawCircle(fill, radius = w / 2f * DoneTickMath.circleScale(p))
+        val (first, second) = DoneTickMath.strokes(p)
+        val a = Offset(w * 0.29f, w * 0.52f)
+        val b = Offset(w * 0.43f, w * 0.66f)
+        val c = Offset(w * 0.71f, w * 0.34f)
+        if (first > 0f) {
+            val path = Path().apply {
+                moveTo(a.x, a.y)
+                lineTo(a.x + (b.x - a.x) * first, a.y + (b.y - a.y) * first)
+                if (second > 0f) lineTo(b.x + (c.x - b.x) * second, b.y + (c.y - b.y) * second)
+            }
+            drawPath(path, mark, style = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        drawPath(path, mark, style = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+/** The timing of the completion tick, split out so it can be tested. */
+object DoneTickMath {
+    /** The disc grows from 70% to full size over the first half. */
+    fun circleScale(p: Float): Float = 0.7f + 0.3f * (p.coerceIn(0f, 1f) * 2f).coerceAtMost(1f)
+
+    /** How much of the tick's short and long strokes are drawn at [p]: short first, then long. */
+    fun strokes(p: Float): Pair<Float, Float> {
+        val c = p.coerceIn(0f, 1f)
+        return ((c - 0.3f) / 0.3f).coerceIn(0f, 1f) to ((c - 0.6f) / 0.4f).coerceIn(0f, 1f)
+    }
+}
+
+private const val STAGE_SETUP = "setup"
+private const val STAGE_FOCUS = "focus"
+private const val STAGE_DONE = "done"
 
 /** A daily figure with what it is measured against: the latest value, the baseline, the week's values. */
 data class Vital(val current: Double?, val baseline: Double?, val week: List<Double>)

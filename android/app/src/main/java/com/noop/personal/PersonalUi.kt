@@ -9,7 +9,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import android.content.Context
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import com.noop.ui.rememberReduceMotion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,7 +35,7 @@ import com.noop.ui.Palette
  * change between personal builds, so this is the only way to tell on the phone which one is installed.
  * Raise it by one for every build handed over.
  */
-const val PERSONAL_BUILD = 9
+const val PERSONAL_BUILD = 10
 
 /** A selectable pill used for small either/or choices (slot, unit, meal, sport, preset). */
 @Composable
@@ -73,3 +84,47 @@ internal fun PersonalCardLabel(
 ) {
     Text(text.uppercase(), style = NoopType.overline, color = color, modifier = modifier, maxLines = 1)
 }
+
+/**
+ * The fork's look. With calm colours on, colour is kept for things that carry a state: the three
+ * scores, the status tones, sleep stages, heart-rate zones and the red of the heart. The per-metric
+ * accents upstream uses to decorate tiles, icons and trend lines (cyan, purple, amber) are drawn in
+ * neutral tones instead. The three tones differ in lightness, so a chart that tells two of those
+ * series apart by colour can still tell them apart.
+ *
+ * Read by three getters in the upstream palette and nothing else. Off until [init] runs, so unit
+ * tests and previews see upstream's own colours.
+ */
+object PersonalLook {
+    private const val PREFS = "personal_ui"
+    private const val KEY_CALM = "calm_colours"
+    private var appContext: Context? = null
+
+    var calmColours by mutableStateOf(false)
+        private set
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        calmColours = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_CALM, true)
+    }
+
+    fun useCalmColours(on: Boolean) {
+        calmColours = on
+        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(KEY_CALM, on)?.apply()
+    }
+
+    /** The neutral stand-ins, brightest first. [t] is how far each sits from primary towards tertiary text. */
+    fun neutral(primary: Color, tertiary: Color, t: Float): Color = lerp(primary, tertiary, t.coerceIn(0f, 1f))
+
+    const val TONE_BRIGHT = 0.25f
+    const val TONE_MID = 0.6f
+    const val TONE_DIM = 0.9f
+}
+
+/** How long the fork's small transitions take. */
+const val PERSONAL_MOTION_MS = 320
+
+/** A short ease for the fork's own transitions, or an instant change when the system has animations off. */
+@Composable
+internal fun <T> personalMotion(durationMs: Int = PERSONAL_MOTION_MS): FiniteAnimationSpec<T> =
+    if (rememberReduceMotion()) snap() else tween(durationMillis = durationMs, easing = FastOutSlowInEasing)

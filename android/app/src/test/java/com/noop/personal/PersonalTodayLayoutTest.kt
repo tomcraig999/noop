@@ -122,4 +122,28 @@ class PersonalTodayLayoutTest {
         assertEquals("30 squats.", PersonalTodayLogic.lastMoveText(squats))
         assertEquals("Nothing yet. A short walk after a meal counts.", PersonalTodayLogic.lastMoveText(null))
     }
+
+    @Test
+    fun theCompletionTickGrowsThenDrawsItsShortStrokeBeforeItsLongOne() {
+        assertEquals(0.7f, DoneTickMath.circleScale(0f), 1e-6f)
+        assertEquals(1f, DoneTickMath.circleScale(0.5f), 1e-6f)
+        assertEquals(1f, DoneTickMath.circleScale(1f), 1e-6f)
+        assertEquals(0f to 0f, DoneTickMath.strokes(0.3f))
+        val mid = DoneTickMath.strokes(0.6f)
+        assertEquals("short stroke complete", 1f, mid.first, 1e-6f)
+        assertEquals("long stroke not started", 0f, mid.second, 1e-6f)
+        assertEquals(1f, DoneTickMath.strokes(1f).first, 1e-6f)
+        assertEquals(1f, DoneTickMath.strokes(1f).second, 1e-6f)
+    }
+
+    @Test
+    fun calmColoursAreOffUntilTheAppTurnsThemOnAndTheirTonesStayDistinct() {
+        assertFalse("tests and previews see upstream's palette", PersonalLook.calmColours)
+        assertTrue(PersonalLook.TONE_BRIGHT < PersonalLook.TONE_MID && PersonalLook.TONE_MID < PersonalLook.TONE_DIM)
+        val white = androidx.compose.ui.graphics.Color.White
+        val black = androidx.compose.ui.graphics.Color.Black
+        val bright = PersonalLook.neutral(white, black, PersonalLook.TONE_BRIGHT)
+        val dim = PersonalLook.neutral(white, black, PersonalLook.TONE_DIM)
+        assertTrue("the brighter tone is nearer the primary colour", bright.red > dim.red)
+    }
 }

@@ -144,9 +144,14 @@ object Palette {
     val statusCritical get() = if (isClassic) classic.statusCritical else active.statusCritical
 
     // Per-metric accents (Classic = purple HRV, red risk).
-    val metricCyan get() = if (isClassic) classic.metricCyan else active.metricCyan
-    val metricPurple get() = if (isClassic) classic.metricPurple else active.metricPurple
-    val metricAmber get() = if (isClassic) classic.metricAmber else active.metricAmber
+    // Fork-only: with calm colours on, the three decorative accents are neutral tones of differing
+    // lightness (see com.noop.personal.PersonalLook). Rose stays: it is the heart's colour.
+    val metricCyan get() = if (com.noop.personal.PersonalLook.calmColours) com.noop.personal.PersonalLook.neutral(textPrimary, textTertiary, com.noop.personal.PersonalLook.TONE_MID)
+        else if (isClassic) classic.metricCyan else active.metricCyan
+    val metricPurple get() = if (com.noop.personal.PersonalLook.calmColours) com.noop.personal.PersonalLook.neutral(textPrimary, textTertiary, com.noop.personal.PersonalLook.TONE_DIM)
+        else if (isClassic) classic.metricPurple else active.metricPurple
+    val metricAmber get() = if (com.noop.personal.PersonalLook.calmColours) com.noop.personal.PersonalLook.neutral(textPrimary, textTertiary, com.noop.personal.PersonalLook.TONE_BRIGHT)
+        else if (isClassic) classic.metricAmber else active.metricAmber
     val metricRose get() = if (isClassic) classic.metricRose else active.metricRose
 
     // Domain "colour worlds" (Classic: Charge green, Effort blue, Rest indigo, Stress amber).

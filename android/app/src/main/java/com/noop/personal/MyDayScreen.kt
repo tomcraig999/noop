@@ -4,6 +4,8 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -322,7 +324,11 @@ private fun ProgressLine(done: Int, total: Int) {
                 .background(Palette.textTertiary.copy(alpha = 0.22f), shape)
                 .semantics { contentDescription = "$done of $total slots done" },
         ) {
-            val fraction = if (total > 0) done.toFloat() / total else 0f
+            val fraction by animateFloatAsState(
+                targetValue = if (total > 0) done.toFloat() / total else 0f,
+                animationSpec = personalMotion(),
+                label = "my-day-progress",
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(fraction)
@@ -417,12 +423,12 @@ private fun SlotCard(
                             checkmarkColor = Palette.surfaceBase,
                         ),
                     )
-                    Text(
-                        item.name,
-                        style = NoopType.body,
-                        color = Palette.textPrimary,
-                        modifier = Modifier.weight(1f),
+                    val nameColor by animateColorAsState(
+                        targetValue = if (checked) Palette.textTertiary else Palette.textPrimary,
+                        animationSpec = personalMotion(),
+                        label = "supplement-name",
                     )
+                    Text(item.name, style = NoopType.body, color = nameColor, modifier = Modifier.weight(1f))
                     if (item.dose.isNotBlank()) {
                         Text(item.dose, style = NoopType.subhead, color = Palette.textTertiary)
                     }
@@ -587,6 +593,17 @@ private fun StackEditor(
                     )
                 }
             }
+        }
+    }
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Appearance")
+            SettingsToggleRow(
+                title = "Calm colours",
+                detail = "Keep colour for scores, warnings, sleep stages, heart-rate zones and the heart. Everything else is drawn in neutral tones.",
+                checked = PersonalLook.calmColours,
+                onCheckedChange = { PersonalLook.useCalmColours(it) },
+            )
         }
     }
 }

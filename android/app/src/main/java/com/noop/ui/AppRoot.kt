@@ -1126,7 +1126,14 @@ private fun MoreRow(dest: Destination, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(dest.icon, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(20.dp))
+        // Fork-only: a neutral icon under calm colours, so the accent marks what is selected or tappable
+        // rather than every row of a list.
+        Icon(
+            dest.icon,
+            contentDescription = null,
+            tint = if (com.noop.personal.PersonalLook.calmColours) Palette.textSecondary else Palette.accent,
+            modifier = Modifier.size(20.dp),
+        )
         Spacer(Modifier.width(14.dp))
         Text(stringResource(dest.titleRes), style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
         Icon(
