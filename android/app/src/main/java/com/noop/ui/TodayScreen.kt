@@ -1642,7 +1642,22 @@ fun TodayScreen(
         // neighbours as it crosses their centres (the screen-level frame loop also auto-scrolls at the
         // viewport edges and keeps swapping while it does), and the order persists on drop. The stagger
         // index follows the section's live position.
-        sectionOrder.filterNot { it in hiddenSections }.forEach { section ->
+        // Fork-only: on today, the scores and summary come first, then the personal cards, then a row
+        // that folds every other section away until it is opened. Past days render as upstream does.
+        val personalToday = selectedDayOffset == 0
+        val personalExpanded = com.noop.personal.PersonalTodayLayout.expanded
+        var personalPlaced = false
+        com.noop.personal.PersonalTodayLayout.arrange(
+            sectionOrder.filterNot { it in hiddenSections },
+            personalToday,
+        ).forEach { section ->
+            if (personalToday && !com.noop.personal.PersonalTodayLayout.isPrimary(section)) {
+                if (!personalPlaced) {
+                    personalPlaced = true
+                    com.noop.personal.personalTodayItems(this, viewModel)
+                }
+                if (!personalExpanded) return@forEach
+            }
             // Entrance stagger keyed on the section's FIXED default position, not its live position: the
             // stagger only matters on first appearance (staggeredAppear latches), and a live-position
             // stagger changes every moved section's content lambda on every mid-drag swap — recomposing
@@ -1753,11 +1768,6 @@ fun TodayScreen(
                                         color = Palette.textTertiary,
                                     )
                                 }
-                            }
-                            // Fork-only: the personal cards (live heart rate, My Day, blood pressure) sit
-                            // directly under the scores and travel with this section. Today only.
-                            if (selectedDayOffset == 0) {
-                                com.noop.personal.PersonalTodayCards(viewModel)
                             }
                         }
                         // LIVE SESSIONS (beta): the compact "Start session · BETA" entry. Today only
@@ -1949,6 +1959,7 @@ fun TodayScreen(
         // Auto-detect workouts (MVP, opt-in, default OFF), a NON-DESTRUCTIVE "looks like a workout?"
         // card that suggests logging a detected sustained-elevated-HR bout. Renders nothing when the
         // toggle is off or there's nothing to suggest. Save → a manual "Workout" row; × → dismissed forever.
+        if (personalToday && !personalPlaced) com.noop.personal.personalTodayItems(this, viewModel)
         if (selectedDayOffset == 0) {
             item { AutoWorkoutNudgeCard(viewModel = viewModel, days = days) }
         }
@@ -3290,7 +3301,9 @@ private fun HeroRingColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(50))
-                .clickable { onInfo() }
+                .clickable(
+                    onClickLabel = uiString(R.string.l10n_today_screen_how_domain_label_is_calculated_8897768c, domainLabel),
+                ) { onInfo() }
                 .padding(vertical = Metrics.space2),
             contentAlignment = Alignment.Center,
         ) {
@@ -3311,17 +3324,13 @@ private fun HeroRingColumn(
                     // Symmetric at 16 rather than 18 because the width matters: it is the margin
                     // `AutoSizeValue` shrinks into before it ellipsises, and #1502 was a German "ERHOLUNG"
                     // cut to "R…". 16 clears the 14.dp chevron by 2.
-                    .padding(horizontal = Metrics.space16),
+                    // Fork-only: the chevron that stood at the trailing edge is gone and the word has the
+                    // whole column. With 16.dp reserved each side the longer fork label "RECOVERY" shrank
+                    // to its floor and still ellipsised while EFFORT and SLEEP stayed full size, so the
+                    // three labels did not match. The row is still the tap target for the scoring guide.
+                    .padding(horizontal = Metrics.space2),
                 minScale = 0.7f,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = uiString(R.string.l10n_today_screen_how_domain_label_is_calculated_8897768c, domainLabel),
-                tint = Palette.textSecondary.copy(alpha = 0.6f),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(Metrics.space14),
             )
         }
         if (caption != null) {

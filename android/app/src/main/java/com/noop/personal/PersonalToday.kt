@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +48,7 @@ import com.noop.analytics.LabMarkerCategory
 import com.noop.ui.AppViewModel
 import com.noop.ui.ClockPrefs
 import com.noop.ui.NoopButton
+import com.noop.ui.NoopButtonKind
 import com.noop.ui.NoopCard
 import com.noop.ui.NoopType
 import com.noop.ui.Palette
@@ -270,7 +273,10 @@ fun LiveHeartHeader(bpm: Int?) {
 
 // MARK: Today cards
 
-/** The fork's cards under Today's score header. Called from one line in the upstream Today screen. */
+/**
+ * The fork's cards on Today, drawn as one list item under the scores and summary. Every card follows
+ * one template: a small heading, one large figure, one line of context, and at most one button.
+ */
 @Composable
 fun PersonalTodayCards(viewModel: AppViewModel) {
     val context = LocalContext.current
@@ -279,9 +285,11 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     val use24Hour = remember { ClockPrefs.uses24Hour(context) }
     val bpm by viewModel.bpm.collectAsState()
     val live by viewModel.live.collectAsState()
+    val recentDays by viewModel.recentDays.collectAsState()
 
     val myDayStore = remember { MyDayStore.get(context) }
     val movementStore = remember { MovementStore.get(context) }
+    val bpPrefs = remember { BpPrefs(context) }
 
     var config by remember { mutableStateOf(myDayStore.config()) }
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -289,6 +297,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     var nowMinute by remember { mutableStateOf(LocalTime.now().toSecondOfDay() / 60) }
     var moveEntries by remember { mutableStateOf(movementStore.entries()) }
     var readings by remember { mutableStateOf<List<BpReading>>(emptyList()) }
+    var bpTarget by remember { mutableStateOf(bpPrefs.target()) }
     var reloadKey by remember { mutableStateOf(0) }
 
     LaunchedEffect(reloadKey) {
@@ -307,6 +316,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
         config = myDayStore.config()
         taken = myDayStore.takenOn(today.toString())
         moveEntries = movementStore.entries()
+        bpTarget = bpPrefs.target()
         nowMinute = LocalTime.now().toSecondOfDay() / 60
     }
 
@@ -339,44 +349,20 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     }
 
     val todayKey = today.toString()
+    val todayReadings = BpLogic.within(readings, setOf(todayKey), zone)
     val bpLogged = BpLogic.loggedPeriods(readings, todayKey, zone).map { BpLogic.slotFor(it) }.toSet()
     val views = MyDayLogic.slots(config, taken, nowMinute, bpLogged)
-    val covered = MovementLogic.mealsCovered(MovementLogic.entriesOn(moveEntries, todayKey, zone)).size
+    val todayMoves = MovementLogic.entriesOn(moveEntries, todayKey, zone)
+    val covered = MovementLogic.mealsCovered(todayMoves).size
+    val focus = PersonalTodayLogic.focusSlot(views)
+    val myDayDone = views.isNotEmpty() && focus == null
+    val movementDone = covered >= MovementLogic.DAILY_TARGET
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
 
-        // Live heart rate: one tap from the home screen to the Live screen.
-        NoopCard {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(onClickLabel = "Open live heart rate") { PersonalNav.open(PersonalNav.ROUTE_LIVE) },
-            ) {
-                BeatingHeart(bpm = bpm, size = 30.dp)
-                Spacer(Modifier.width(12.dp))
-                if (HeartBeat.periodMs(bpm) != null) {
-                    Text("$bpm", style = NoopType.title2.copy(fontWeight = FontWeight.Bold), color = Palette.textPrimary)
-                    Spacer(Modifier.width(6.dp))
-                    Text("bpm right now", style = NoopType.subhead, color = Palette.textTertiary, modifier = Modifier.weight(1f))
-                } else {
-                    // Say only what is known: with a link the strap is starting its stream (it takes a
-                    // few seconds after being asked); without one there is nothing to wait for.
-                    Text(if (live.connected) "Reading pulse…" else "Strap not connected", style = NoopType.subhead, color = Palette.textTertiary, modifier = Modifier.weight(1f))
-                }
-                Text(
-                    "Live heart rate ›",
-                    style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
-                    color = Palette.accent,
-                )
-            }
-        }
-
-        // My Day: progress, the next thing due, and after-meal movement.
-        val focus = PersonalTodayLogic.focusSlot(views)
-        NoopCard(tint = if (focus?.status == SlotStatus.DUE) Palette.statusWarning else null) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        // Next up: the one thing due now or next. Folds to a single ticked line once the day is done.
+        when {
+            views.isEmpty() -> NoopCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -384,59 +370,121 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                         .heightIn(min = 44.dp)
                         .clickable(onClickLabel = "Open My Day") { PersonalNav.open(PersonalNav.ROUTE_MY_DAY) },
                 ) {
-                    Text("My Day", style = NoopType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
-                    Text(
-                        PersonalTodayLogic.progressText(views) + " ›",
-                        style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
-                        color = Palette.accent,
-                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        CardLabel("My Day")
+                        Text("Add your supplements", style = NoopType.headline, color = Palette.textPrimary)
+                    }
+                    Text("›", style = NoopType.title2, color = Palette.textTertiary)
                 }
-                if (focus != null) {
-                    val names = focus.remaining.map { it.name } +
-                        (if (focus.bpRequired && !focus.bpLogged) listOf("Blood pressure") else emptyList())
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                (if (focus.status == SlotStatus.DUE) "DUE NOW" else "NEXT") + " · " +
-                                    MyDayLogic.formatMinute(focus.minute, use24Hour),
-                                style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (focus.status == SlotStatus.DUE) Palette.statusWarning else Palette.accent,
+            }
+            focus != null -> {
+                val due = focus.status == SlotStatus.DUE
+                val signal = if (due) Palette.statusWarning else Palette.accent
+                val names = focus.remaining.map { it.name } +
+                    (if (focus.bpRequired && !focus.bpLogged) listOf("Blood pressure") else emptyList())
+                NoopCard(tint = signal) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClickLabel = "Open My Day") { PersonalNav.open(PersonalNav.ROUTE_MY_DAY) },
+                        ) {
+                            CardLabel(
+                                (if (due) "Due now" else "Next up") + " · " + MyDayLogic.formatMinute(focus.minute, use24Hour),
+                                color = signal,
+                                modifier = Modifier.weight(1f),
                             )
-                            Text(focus.slot.label, style = NoopType.body, color = Palette.textPrimary)
-                            Text(names.joinToString(", "), style = NoopType.subhead, color = Palette.textTertiary)
+                            Text(PersonalTodayLogic.progressText(views) + " ›", style = NoopType.caption, color = Palette.textTertiary)
                         }
-                        if (focus.remaining.isNotEmpty()) {
-                            Spacer(Modifier.width(10.dp))
-                            NoopButton(text = "Mark taken") {
-                                val ids = focus.remaining.map { it.id }
-                                taken = taken + ids
-                                scope.launch {
-                                    runCatching {
-                                        withContext(Dispatchers.IO) {
-                                            MyDayActions.setTaken(myDayStore, viewModel.repo, ids, true, today)
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    PersonalTodayLogic.nextUpTitle(focus.slot.label, focus.remaining.isNotEmpty()),
+                                    style = NoopType.headline,
+                                    color = Palette.textPrimary,
+                                )
+                                Text(names.joinToString(", "), style = NoopType.subhead, color = Palette.textSecondary)
+                            }
+                            Gap(10.dp)
+                            if (focus.remaining.isNotEmpty()) {
+                                NoopButton(text = "Mark taken") {
+                                    val ids = focus.remaining.map { it.id }
+                                    taken = taken + ids
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                MyDayActions.setTaken(myDayStore, viewModel.repo, ids, true, today)
+                                            }
                                         }
+                                        taken = myDayStore.takenOn(today.toString())
+                                        MyDayReminder.dismiss(context, focus.slot)
                                     }
-                                    taken = myDayStore.takenOn(today.toString())
-                                    MyDayReminder.dismiss(context, focus.slot)
                                 }
+                            } else {
+                                NoopButton(text = "Log reading") { PersonalNav.open(PersonalNav.ROUTE_BLOOD_PRESSURE) }
                             }
                         }
                     }
                 }
+            }
+            else -> NoopCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 44.dp)
-                        .clickable(onClickLabel = "Open Movement") { PersonalNav.open(PersonalNav.ROUTE_MOVEMENT) },
+                        .clickable(onClickLabel = "Open My Day") { PersonalNav.open(PersonalNav.ROUTE_MY_DAY) },
                 ) {
-                    Text("After-meal movement", style = NoopType.body, color = Palette.textSecondary, modifier = Modifier.weight(1f))
+                    DoneTick()
+                    Gap(12.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            if (movementDone) "All done today" else "My Day done",
+                            style = NoopType.headline,
+                            color = Palette.textPrimary,
+                        )
+                        Text(
+                            PersonalTodayLogic.doneSummary(
+                                supplements = config.supplements.size,
+                                readings = todayReadings.size,
+                                moves = if (movementDone) todayMoves.size else 0,
+                            ),
+                            style = NoopType.subhead,
+                            color = Palette.textTertiary,
+                        )
+                    }
+                    Text("›", style = NoopType.title2, color = Palette.textTertiary)
+                }
+            }
+        }
+
+        // Live heart rate: one slim row, one tap to the Live screen.
+        NoopCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clickable(onClickLabel = "Open live heart rate") { PersonalNav.open(PersonalNav.ROUTE_LIVE) },
+            ) {
+                BeatingHeart(bpm = bpm, size = 30.dp)
+                Gap(12.dp)
+                if (HeartBeat.periodMs(bpm) != null) {
+                    Text("$bpm", style = NoopType.title2.copy(fontWeight = FontWeight.Bold), color = Palette.textPrimary)
+                    Gap(6.dp)
+                    Text("bpm right now", style = NoopType.subhead, color = Palette.textTertiary, modifier = Modifier.weight(1f))
+                } else {
+                    // Say only what is known: with a link the strap is starting its stream (it takes a
+                    // few seconds after being asked); without one there is nothing to wait for.
                     Text(
-                        "$covered of ${MovementLogic.DAILY_TARGET} today ›",
-                        style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (covered >= MovementLogic.DAILY_TARGET) Palette.statusPositive else Palette.accent,
+                        if (live.connected) "Reading pulse…" else "Strap not connected",
+                        style = NoopType.subhead,
+                        color = Palette.textTertiary,
+                        modifier = Modifier.weight(1f),
                     )
                 }
+                Text("›", style = NoopType.title2, color = Palette.textTertiary)
             }
         }
 
@@ -445,50 +493,166 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
         if (latest != null || config.bpSlots.isNotEmpty()) {
             NoopCard {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClickLabel = "Open blood pressure") { PersonalNav.open(PersonalNav.ROUTE_BLOOD_PRESSURE) },
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("Blood pressure", style = NoopType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
-                        Text(
-                            "Log reading ›",
-                            style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold),
-                            color = Palette.accent,
-                        )
-                    }
-                    if (latest == null) {
-                        Text("No readings yet", style = NoopType.subhead, color = Palette.textTertiary)
-                    } else {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                "${latest.systolic}/${latest.diastolic}",
-                                style = NoopType.title1.copy(fontWeight = FontWeight.Bold),
-                                color = Palette.textPrimary,
-                            )
-                            Spacer(Modifier.width(8.dp))
+                        CardLabel("Blood pressure", modifier = Modifier.weight(1f))
+                        if (latest != null) {
                             Text(
                                 PersonalTodayLogic.whenLabel(latest.takenAt, today, use24Hour, zone),
-                                style = NoopType.subhead,
+                                style = NoopType.caption,
                                 color = Palette.textTertiary,
-                                modifier = Modifier.padding(bottom = 4.dp),
                             )
                         }
-                        val week = BpLogic.average(BpLogic.within(readings, BpLogic.lastDays(today, 7).toSet(), zone))
-                        if (week != null) {
+                    }
+                    if (latest == null) {
+                        Text("No readings yet", style = NoopType.headline, color = Palette.textPrimary)
+                        Text("Tap to log your first one.", style = NoopType.subhead, color = Palette.textSecondary)
+                    } else {
+                        val weekDays = BpLogic.lastDays(today, 7)
+                        val week = BpLogic.average(BpLogic.within(readings, weekDays.toSet(), zone))
+                        val systolic = BpLogic.dailySeries(readings, weekDays, zone).first
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
+                                Text("${latest.systolic}/${latest.diastolic}", style = NoopType.title1, color = Palette.textPrimary)
+                                if (latest.pulse != null) {
+                                    Gap(8.dp)
+                                    Text(
+                                        "pulse ${latest.pulse}",
+                                        style = NoopType.subhead,
+                                        color = Palette.textTertiary,
+                                        modifier = Modifier.padding(bottom = 4.dp),
+                                    )
+                                }
+                            }
+                            Sparkline(systolic, description = "Systolic over the last 7 days")
+                        }
+                        PersonalTodayLogic.bpContext(week, BpLogic.withinTarget(week, bpTarget))?.let {
+                            Text(it, style = NoopType.subhead, color = Palette.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // HRV and resting heart rate, each against the wearer's own recent average.
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            val hrv = PersonalTodayLogic.vital(recentDays.map { it.day to it.avgHrv }, todayKey)
+            val rhr = PersonalTodayLogic.vital(recentDays.map { it.day to it.restingHr?.toDouble() }, todayKey)
+            VitalCard(
+                label = "HRV",
+                unit = "ms",
+                vital = hrv,
+                context = PersonalTodayLogic.percentContext(hrv),
+                modifier = Modifier.weight(1f),
+            )
+            VitalCard(
+                label = "Resting HR",
+                unit = "bpm",
+                vital = rhr,
+                context = PersonalTodayLogic.absoluteContext(rhr, "bpm"),
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        // After-meal movement, until all three meals are covered and it joins the ticked line above.
+        if (!(myDayDone && movementDone)) {
+            NoopCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        CardLabel("Movement after meals", modifier = Modifier.weight(1f))
+                        MealDots(done = covered, total = MovementLogic.DAILY_TARGET)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "7-day average ${week.first}/${week.second}",
+                                "$covered of ${MovementLogic.DAILY_TARGET} today",
+                                style = NoopType.headline,
+                                color = Palette.textPrimary,
+                            )
+                            Text(
+                                PersonalTodayLogic.lastMoveText(todayMoves.maxByOrNull { it.at }),
                                 style = NoopType.subhead,
                                 color = Palette.textSecondary,
                             )
                         }
+                        Gap(10.dp)
+                        NoopButton(text = "Log", kind = NoopButtonKind.Secondary) { PersonalNav.open(PersonalNav.ROUTE_MOVEMENT) }
                     }
                 }
             }
         }
     }
 }
+
+/** The small capitals heading every personal card opens with. */
+@Composable
+private fun CardLabel(text: String, modifier: Modifier = Modifier, color: Color = Palette.textSecondary) {
+    Text(text.uppercase(), style = NoopType.overline, color = color, modifier = modifier, maxLines = 1)
+}
+
+/** One half-width figure: heading, value and unit, then a line of context beside a 7-day trend. */
+@Composable
+private fun VitalCard(label: String, unit: String, vital: Vital, context: String, modifier: Modifier = Modifier) {
+    NoopCard(modifier = modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            CardLabel(label)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    vital.current?.let { Math.round(it).toString() } ?: "–",
+                    style = NoopType.title2.copy(fontWeight = FontWeight.Bold),
+                    color = Palette.textPrimary,
+                )
+                Gap(6.dp)
+                Text(unit, style = NoopType.subhead, color = Palette.textTertiary, modifier = Modifier.padding(bottom = 3.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(context, style = NoopType.caption, color = Palette.textSecondary, modifier = Modifier.weight(1f))
+                Sparkline(vital.week, description = "$label over the last 7 days", width = 56.dp, height = 24.dp)
+            }
+        }
+    }
+}
+
+/** One dot per meal, filled for each meal already followed by some movement. */
+@Composable
+private fun MealDots(done: Int, total: Int) {
+    val filled = Palette.accent
+    val empty = Palette.hairlineStrong
+    Canvas(
+        modifier = Modifier
+            .size(width = (total * 12 + (total - 1) * 6).dp, height = 12.dp)
+            .clearAndSetSemantics { contentDescription = "$done of $total meals followed by movement" },
+    ) {
+        val r = 6.dp.toPx()
+        repeat(total) { i ->
+            drawCircle(if (i < done) filled else empty, radius = r, center = Offset(r + i * 18.dp.toPx(), r))
+        }
+    }
+}
+
+/** The filled tick shown when the day's list is complete. */
+@Composable
+private fun DoneTick() {
+    val fill = Palette.accent
+    val mark = Palette.surfaceInset
+    Canvas(modifier = Modifier.size(28.dp).clearAndSetSemantics {}) {
+        drawCircle(fill)
+        val w = size.width
+        val path = Path().apply {
+            moveTo(w * 0.29f, w * 0.52f)
+            lineTo(w * 0.43f, w * 0.66f)
+            lineTo(w * 0.71f, w * 0.34f)
+        }
+        drawPath(path, mark, style = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+/** A daily figure with what it is measured against: the latest value, the baseline, the week's values. */
+data class Vital(val current: Double?, val baseline: Double?, val week: List<Double>)
 
 /** Pure helpers for the Today cards. */
 object PersonalTodayLogic {
@@ -497,6 +661,87 @@ object PersonalTodayLogic {
      *  everything is done or nothing is set up. */
     fun focusSlot(views: List<SlotView>): SlotView? =
         views.firstOrNull { it.status == SlotStatus.DUE } ?: views.firstOrNull { it.status == SlotStatus.NEXT }
+
+    /** "Midday supplements", or "Morning blood pressure" when only the reading is left. */
+    fun nextUpTitle(slotLabel: String, hasSupplements: Boolean): String =
+        if (hasSupplements) "$slotLabel supplements" else "$slotLabel blood pressure"
+
+    /** "8 supplements · 2 readings · 3 movement breaks", leaving out whatever counts zero. */
+    fun doneSummary(supplements: Int, readings: Int, moves: Int): String {
+        fun part(n: Int, one: String, many: String) = if (n <= 0) null else if (n == 1) "1 $one" else "$n $many"
+        return listOfNotNull(
+            part(supplements, "supplement", "supplements"),
+            part(readings, "reading", "readings"),
+            part(moves, "movement break", "movement breaks"),
+        ).joinToString(" · ").ifEmpty { "Nothing left to do" }
+    }
+
+    /** "10-minute walk after breakfast." / "30 squats." / a prompt when nothing is logged yet. */
+    fun lastMoveText(entry: MoveEntry?): String {
+        if (entry == null) return "Nothing yet. A short walk after a meal counts."
+        val what = when (entry.unit) {
+            MoveUnit.MINUTES -> "${entry.amount}-minute ${entry.label.lowercase()}"
+            MoveUnit.REPS -> "${entry.amount} ${entry.label.lowercase()}"
+        }
+        return what + (entry.meal?.let { " after ${it.label.lowercase()}" } ?: "") + "."
+    }
+
+    /** The line under the blood pressure figure; null when there is no reading in the last 7 days. */
+    fun bpContext(week: Pair<Int, Int>?, inTarget: Boolean?): String? {
+        if (week == null) return null
+        val base = "7-day average ${week.first}/${week.second}"
+        return when (inTarget) {
+            true -> "$base, in your target range."
+            false -> "$base, above your target."
+            null -> "$base."
+        }
+    }
+
+    /** How many earlier values a baseline needs before a comparison is shown. */
+    const val BASELINE_MIN_DAYS = 7
+    private const val BASELINE_WINDOW_DAYS = 30
+
+    /**
+     * Reads one daily figure out of [series] (day key to value, any order, gaps allowed). The current
+     * value is the newest one dated today or yesterday, since last night's figure is stored against
+     * either depending on when it was scored. The baseline is the mean of up to 30 earlier values and is
+     * null with fewer than [BASELINE_MIN_DAYS] of them. The week is the last 7 values up to the current one.
+     */
+    fun vital(series: List<Pair<String, Double?>>, todayKey: String): Vital {
+        val known = series.mapNotNull { (day, v) -> v?.let { day to it } }
+            .filter { it.first <= todayKey }
+            .sortedBy { it.first }
+        val yesterday = runCatching { LocalDate.parse(todayKey).minusDays(1).toString() }.getOrNull()
+        val last = known.lastOrNull()
+        val current = last?.takeIf { it.first == todayKey || it.first == yesterday }
+        val earlier = (if (current != null) known.dropLast(1) else known).takeLast(BASELINE_WINDOW_DAYS)
+        val baseline = if (earlier.size >= BASELINE_MIN_DAYS) earlier.map { it.second }.average() else null
+        return Vital(current?.second, baseline, known.takeLast(7).map { it.second })
+    }
+
+    /** "9% above average" / "On your average", for a figure best read as a proportion (HRV). */
+    fun percentContext(vital: Vital): String {
+        val current = vital.current ?: return "No reading yet"
+        val baseline = vital.baseline?.takeIf { it > 0 } ?: return "Building your average"
+        val pct = Math.round((current - baseline) / baseline * 100).toInt()
+        return when {
+            pct >= 3 -> "$pct% above average"
+            pct <= -3 -> "${-pct}% below average"
+            else -> "On your average"
+        }
+    }
+
+    /** "3 bpm below average" / "On your average", for a figure best read in its own unit (resting HR). */
+    fun absoluteContext(vital: Vital, unit: String): String {
+        val current = vital.current ?: return "No reading yet"
+        val baseline = vital.baseline ?: return "Building your average"
+        val diff = Math.round(current - baseline).toInt()
+        return when {
+            diff >= 1 -> "$diff $unit above average"
+            diff <= -1 -> "${-diff} $unit below average"
+            else -> "On your average"
+        }
+    }
 
     fun progressText(views: List<SlotView>): String {
         if (views.isEmpty()) return "Set up"
