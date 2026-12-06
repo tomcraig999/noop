@@ -701,6 +701,10 @@ object StrainScorer {
         diag: ((String) -> Unit)? = null,
         day: String = "",
     ): Double? {
+        // Fork-only: heart rate inside a logged sauna, steam room or hot bath is read as resting, so heat
+        // does not score as training. Returns the same list when no session is logged or none overlaps.
+        @Suppress("NAME_SHADOWING")
+        val hr = com.noop.personal.RecoveryMask.apply(hr, restingHR)
         val resolvedDenominator = denominator ?: logMapDenominator(method, sex)
         val effMax = maxHR ?: defaultMaxHR().toDouble()
         // Enough data to trust the score: a dense stream (≥ minReadings) OR a sparse-but-sustained

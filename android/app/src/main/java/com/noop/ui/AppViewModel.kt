@@ -1975,6 +1975,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rescoreAfterEdit()
     }
 
+    /** Fork-only: re-score after the fork changed something Effort depends on (a logged heat session). */
+    fun personalRescore() {
+        viewModelScope.launch { runCatching { rescoreAfterEdit() } }
+    }
+
     // --- On-device short-nap detection (PR #569 reimpl under NoopApp). Candidates are detected on the
     // offload hook (WhoopBleClient.maybeDetectNaps) and queued in NapStore; this is the review surface. ---
 

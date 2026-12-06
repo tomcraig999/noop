@@ -120,6 +120,15 @@ private fun LogMealCard(
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             PersonalCardLabel("Log a meal")
+            NoopButton(text = "I've just eaten", fullWidth = true) {
+                val now = LocalTime.now().toSecondOfDay() / 60
+                onSave(MovementLogic.mealJustEaten(now, config), now)
+            }
+            Text(
+                "One tap is enough. To add a meal from earlier, pick it and step the time back.",
+                style = NoopType.caption,
+                color = Palette.textTertiary,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 for (option in Meal.entries) {
                     PersonalChip(option.label, selected = option == meal, modifier = Modifier.weight(1f)) { meal = option }
@@ -138,7 +147,7 @@ private fun LogMealCard(
                     },
                 )
             }
-            NoopButton(text = "Save meal", fullWidth = true) {
+            NoopButton(text = "Save earlier meal", kind = com.noop.ui.NoopButtonKind.Secondary, fullWidth = true) {
                 onSave(meal, minuteOverride ?: (LocalTime.now().toSecondOfDay() / 60))
                 minuteOverride = null
             }

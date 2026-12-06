@@ -91,11 +91,12 @@ object PersonalNav {
     const val ROUTE_MEALS = "meals"
     const val ROUTE_EXPERIMENTS = "experiments"
     const val ROUTE_WEEK = "personal_week"
+    const val ROUTE_HRR = "hrr"
 
     /** The intent extra a notification uses to name the screen its tap should open. */
     const val EXTRA_ROUTE = "com.noop.personal.ROUTE"
     val ROUTES: Set<String> = setOf(
-        ROUTE_MY_DAY, ROUTE_BLOOD_PRESSURE, ROUTE_MOVEMENT, ROUTE_LIVE, ROUTE_MEALS, ROUTE_EXPERIMENTS, ROUTE_WEEK,
+        ROUTE_MY_DAY, ROUTE_BLOOD_PRESSURE, ROUTE_MOVEMENT, ROUTE_LIVE, ROUTE_MEALS, ROUTE_EXPERIMENTS, ROUTE_WEEK, ROUTE_HRR,
     )
 
     /** The intent that opens the app at [route]: the ordinary launch intent with the route attached. */
@@ -335,7 +336,6 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
     var readings by remember { mutableStateOf<List<BpReading>>(emptyList()) }
     var bpTarget by remember { mutableStateOf(bpPrefs.target()) }
     var reloadKey by remember { mutableStateOf(0) }
-    var justEatenAt by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(reloadKey) {
         readings = runCatching {
@@ -508,6 +508,9 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
         }
         }
 
+        // Quick log: a meal in one tap, a nap, a heat session. Always here, whatever else is done.
+        QuickLogCard(viewModel)
+
         // Live heart rate: one slim row, one tap to the Live screen.
         NoopCard {
             Row(
@@ -623,20 +626,12 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                                 color = Palette.textPrimary,
                             )
                             Text(
-                                justEatenAt?.let { "Meal noted at ${MyDayLogic.formatMinute(it, use24Hour)}." }
-                                    ?: PersonalTodayLogic.lastMoveText(todayMoves.maxByOrNull { it.at }),
+                                PersonalTodayLogic.lastMoveText(todayMoves.maxByOrNull { it.at }),
                                 style = NoopType.subhead,
                                 color = Palette.textSecondary,
                             )
                         }
                         Gap(10.dp)
-                        // One tap when a meal ends: it times the after-meal nudge and feeds the Meals screen.
-                        NoopButton(text = "Just eaten", kind = NoopButtonKind.Secondary) {
-                            MovementActions.justEaten(movementStore)
-                            runCatching { MovementReminder.scheduleMeals(context) }
-                            justEatenAt = LocalTime.now().toSecondOfDay() / 60
-                        }
-                        Gap(8.dp)
                         NoopButton(text = "Log", kind = NoopButtonKind.Secondary) { PersonalNav.open(PersonalNav.ROUTE_MOVEMENT) }
                     }
                 }

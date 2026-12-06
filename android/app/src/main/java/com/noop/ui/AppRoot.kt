@@ -148,6 +148,8 @@ internal enum class Destination(
     Movement("movement", R.string.nav_movement, Icons.Filled.DirectionsWalk),
     // Fork-only: the meal log and what followed each meal (heart rate after eating; last meal and the night).
     Meals("meals", R.string.nav_meals, Icons.Filled.Restaurant),
+    // Fork-only: how fast heart rate falls after a workout.
+    HeartRateRecovery("hrr", R.string.nav_hrr, Icons.Filled.MonitorHeart),
     // Fork-only: supplement, blood pressure and evening-light comparisons against the night.
     Experiments("experiments", R.string.nav_experiments, Icons.Filled.Science),
     // Fork-only: the week in review with the fork's own figures added.
@@ -264,7 +266,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
         Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
-        Destination.LabBook, Destination.BloodPressure, Destination.Movement, Destination.Meals, Destination.Stress, Destination.Breathe, Destination.Intervals,
+        Destination.LabBook, Destination.BloodPressure, Destination.Movement, Destination.Meals, Destination.HeartRateRecovery, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
     DrawerGroup("Data", R.string.more_group_data, listOf(
@@ -796,6 +798,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.Movement.route) { com.noop.personal.MovementScreen(viewModel) }
                 composable(Destination.Meals.route) { com.noop.personal.MealsScreen(viewModel) }
                 composable(Destination.Experiments.route) { com.noop.personal.ExperimentsScreen(viewModel) }
+                composable(Destination.HeartRateRecovery.route) { com.noop.personal.HrrScreen(viewModel) }
                 composable(Destination.PersonalWeek.route) { com.noop.personal.PersonalWeekScreen(viewModel) }
                 composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
                 composable(Destination.Rhythm.route) {

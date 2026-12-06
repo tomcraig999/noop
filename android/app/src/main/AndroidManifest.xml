@@ -243,6 +243,25 @@
         <!-- Keeps the WHOOP connection alive while the app is backgrounded or closed. Not exported;
              started/stopped only from within the app, gated by the "Keep connected in the
              background" Settings toggle. -->
+        <!-- Fork-only: "Just eaten" in one tap. A Quick Settings tile (added from the edit view of the
+             notification shade) and the target of the launcher long-press shortcut. Neither opens the app. -->
+        <service
+            android:name="com.noop.personal.JustEatenTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_heart"
+            android:label="Just eaten"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name="com.noop.personal.JustEatenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <service
             android:name="com.noop.ble.WhoopConnectionService"
             android:exported="false"

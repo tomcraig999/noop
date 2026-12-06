@@ -103,8 +103,19 @@ fun MovementScreen(viewModel: AppViewModel) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    // Tick once a second while a session runs (for the timer), otherwise twice a minute.
-    val ticking = session != null
+    var recoveries by remember { mutableStateOf(store.recoveries()) }
+    var cooldown by remember { mutableStateOf<Cooldown?>(null) }
+    // Let the live stream go once the check is over, or when the screen is left part-way through.
+    val cooling = cooldown?.let { it.untilMs > nowMs } == true
+    LaunchedEffect(cooling) {
+        if (!cooling && cooldown != null) {
+            cooldown = null
+            PersonalLiveHold.releaseLater(viewModel)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { if (cooldown != null) PersonalLiveHold.releaseLater(viewModel) } }
+    // Tick once a second while a session or the recovery check runs, otherwise twice a minute.
+    val ticking = session != null || cooling
     LaunchedEffect(ticking) {
         while (true) {
             delay(if (ticking) 1_000L else 30_000L)
@@ -213,6 +224,12 @@ fun MovementScreen(viewModel: AppViewModel) {
                             viewModel.saveManualWorkout(row)
                             store.saveSession(null)
                             session = null
+                            // Finished just now: start the three-minute stand-still check, with the live
+                            // stream held on so the fall can be shown as it happens.
+                            if (minutesAgo == 0) {
+                                PersonalLiveHold.acquire(viewModel)
+                                cooldown = Cooldown(System.currentTimeMillis() + COOLDOWN_SECONDS * 1000L, viewModel.bpm.value ?: 0)
+                            }
                             MovementReminder.scheduleSession(context)
                             MovementReminder.dismissSession(context)
                             val minutes = Math.round((row.endTs - row.startTs) / 60.0)
@@ -229,7 +246,70 @@ fun MovementScreen(viewModel: AppViewModel) {
                 },
             )
 
+            // After a session is finished: three minutes of standing still, with the fall so far.
+            cooldown?.let { c ->
+                val left = ((c.untilMs - nowMs) / 1000L).coerceAtLeast(0L)
+                if (left > 0L) {
+                    val liveBpm by viewModel.bpm.collectAsState()
+                    NoopCard(tint = Palette.accent) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            PersonalCardLabel("Recovery check · stand still")
+                            Text(MovementLogic.formatElapsed(left), style = NoopType.title1.copy(fontWeight = FontWeight.Bold), color = Palette.textPrimary)
+                            Text(
+                                cooldownText(c.startBpm, liveBpm ?: 0),
+                                style = NoopType.subhead,
+                                color = Palette.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
             message?.let { Text(it, style = NoopType.subhead, color = Palette.statusPositive) }
+
+            NoopCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    PersonalCardLabel("Sauna, steam room, hot bath")
+                    Text(
+                        "Recovery, not training: heart rate during these is left out of Effort.",
+                        style = NoopType.subhead,
+                        color = Palette.textSecondary,
+                    )
+                    RecoveryForm(
+                        onSave = { saved ->
+                            scope.launch {
+                                recoveries = withContext(Dispatchers.IO) { MovementActions.logRecovery(store, viewModel.repo, saved) }
+                                viewModel.personalRescore()
+                                message = "${saved.kind.label} saved, ${saved.minutes} min."
+                            }
+                        },
+                    )
+                    for (r in recoveries.sortedByDescending { it.start }.take(6)) {
+                        RecoveryRow(r) {
+                            scope.launch {
+                                recoveries = withContext(Dispatchers.IO) { MovementActions.removeRecovery(store, viewModel.repo, r) }
+                                viewModel.personalRescore()
+                            }
+                        }
+                    }
+                }
+            }
+
+            NoopCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clickable(onClickLabel = "Open heart rate recovery") { PersonalNav.open(PersonalNav.ROUTE_HRR) },
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        PersonalCardLabel("Heart rate recovery")
+                        Text("How fast your heart settles after each workout", style = NoopType.subhead, color = Palette.textSecondary)
+                    }
+                    Text("›", style = NoopType.title2, color = Palette.textTertiary)
+                }
+            }
 
             NoopButton(
                 text = if (showSettings) "Hide settings" else "Movement settings",
@@ -672,4 +752,17 @@ fun NativeWorkoutWatcher(viewModel: AppViewModel) {
             MovementReminder.dismissSession(context)
         }
     }
+}
+
+private const val COOLDOWN_SECONDS = 180L
+
+/** The stand-still check that follows a finished session: when it ends, and heart rate when it began. */
+private data class Cooldown(val untilMs: Long, val startBpm: Int)
+
+/** "Heart rate 142 at finish, 118 now: down 24." Says only what the live stream has actually reported. */
+internal fun cooldownText(startBpm: Int, nowBpm: Int): String = when {
+    startBpm <= 0 && nowBpm <= 0 -> "Waiting for a live reading from the strap. The full figures appear under Heart rate recovery after the next sync."
+    startBpm <= 0 -> "Heart rate $nowBpm now. The full figures appear under Heart rate recovery after the next sync."
+    nowBpm <= 0 -> "Heart rate $startBpm at finish. Waiting for a live reading."
+    else -> "Heart rate $startBpm at finish, $nowBpm now: " + (if (startBpm - nowBpm >= 0) "down ${startBpm - nowBpm}" else "up ${nowBpm - startBpm}") + "."
 }

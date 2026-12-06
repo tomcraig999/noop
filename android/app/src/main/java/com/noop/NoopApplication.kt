@@ -68,6 +68,9 @@ class NoopApplication : Application() {
         com.noop.personal.PersonalTodayLayout.init(this)
         com.noop.personal.PersonalLook.init(this)
         com.noop.personal.LightLog.init(this)
+        // Fork-only: logged heat sessions, which Effort leaves out; and the launcher's one-tap meal shortcut.
+        runCatching { com.noop.personal.RecoveryMask.set(com.noop.personal.MovementStore.get(this).recoveries()) }
+        runCatching { com.noop.personal.JustEatenShortcut.publish(this) }
         // Fork-only: the connection-independent battery check (see PersonalBatteryWatch).
         com.noop.personal.PersonalBatteryWorker.ensureScheduled(this)
     }
