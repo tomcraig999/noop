@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Hexagon
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Notifications
@@ -152,6 +153,8 @@ internal enum class Destination(
     HeartRateRecovery("hrr", R.string.nav_hrr, Icons.Filled.MonitorHeart),
     // Fork-only: supplement, blood pressure and evening-light comparisons against the night.
     Experiments("experiments", R.string.nav_experiments, Icons.Filled.Science),
+    // Fork-only: the wearer's averages beside published reference figures.
+    Norms("norms", R.string.nav_norms, Icons.Filled.Groups),
     // Fork-only: the week in review with the fork's own figures added.
     PersonalWeek("personal_week", R.string.nav_personal_week, Icons.Filled.DateRange),
     Intelligence("intelligence", R.string.nav_intelligence, Icons.Filled.Psychology),
@@ -261,7 +264,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         // Fork-only: Coach lives here again (see the note at [barTrailingTabs]).
         Destination.Coach,
         // Fork-only: the personal weekly report and the experiments view.
-        Destination.PersonalWeek, Destination.Experiments,
+        Destination.PersonalWeek, Destination.Experiments, Destination.Norms,
         Destination.Insights, Destination.Explore, Destination.Compare,
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
@@ -799,6 +802,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.Meals.route) { com.noop.personal.MealsScreen(viewModel) }
                 composable(Destination.Experiments.route) { com.noop.personal.ExperimentsScreen(viewModel) }
                 composable(Destination.HeartRateRecovery.route) { com.noop.personal.HrrScreen(viewModel) }
+                composable(Destination.Norms.route) { com.noop.personal.NormsScreen(viewModel) }
                 composable(Destination.PersonalWeek.route) { com.noop.personal.PersonalWeekScreen(viewModel) }
                 composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
                 composable(Destination.Rhythm.route) {

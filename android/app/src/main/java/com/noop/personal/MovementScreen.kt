@@ -267,21 +267,6 @@ fun MovementScreen(viewModel: AppViewModel) {
             message?.let { Text(it, style = NoopType.subhead, color = Palette.statusPositive) }
 
             NoopCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    PersonalCardLabel("Sauna, steam room, hot bath")
-                    Text(
-                        "Recovery, not training: heart rate during these is left out of Effort. They are also in the Start workout list, and saved sessions appear on the Workouts screen.",
-                        style = NoopType.subhead,
-                        color = Palette.textSecondary,
-                    )
-                    RecoveryForm(
-                        onStart = { message = startRecovery(viewModel, it) },
-                        onSave = { message = saveRecovery(viewModel, it) },
-                    )
-                }
-            }
-
-            NoopCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
