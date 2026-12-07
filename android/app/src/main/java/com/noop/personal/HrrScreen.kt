@@ -35,7 +35,7 @@ private const val HRR_LOOKBACK_DAYS = 120L
 private const val HRR_MAX_WORKOUTS = 60
 
 private data class HrrRow(val sport: String, val endTs: Long, val result: HrrResult, val cardio: Boolean)
-private data class HrrData(val rows: List<HrrRow>, val unread: Int, val hrMax: Int)
+private data class HrrData(val rows: List<HrrRow>, val unread: Int, val hrMax: Int, val routes: List<RouteGroup>)
 
 /**
  * Heart rate recovery: for each recent workout, how far heart rate fell in the one, two and three
@@ -52,8 +52,11 @@ fun HrrScreen(viewModel: AppViewModel) {
         data = withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis() / 1000L
             val deviceId = viewModel.activeStrapId
-            val workouts = runCatching { viewModel.repo.workoutsUnion(deviceId, now - HRR_LOOKBACK_DAYS * 86_400L, now) }
+            val all = runCatching { viewModel.repo.workoutsUnion(deviceId, now - HRR_LOOKBACK_DAYS * 86_400L, now) }
                 .getOrDefault(emptyList())
+            val routes = RouteBenchmark.groups(RouteBenchmark.runs(all))
+            val workouts = all
+                .filterNot { WorkoutGuard.isSuspect(it) }
                 .filter { it.endTs - it.startTs >= HrrLogic.MIN_WORKOUT_SECONDS && it.endTs <= now - 240L }
                 .filterNot { RecoveryActivities.isRecovery(it.sport) }
                 .sortedByDescending { it.endTs }
@@ -67,17 +70,18 @@ fun HrrScreen(viewModel: AppViewModel) {
                 val result = HrrLogic.compute(samples, w.endTs)
                 if (result == null) unread++ else rows.add(HrrRow(w.sport, w.endTs, result, HrrLogic.isCardio(result.peak, hrMax)))
             }
-            HrrData(rows, unread, hrMax)
+            HrrData(rows, unread, hrMax, routes)
         }
     }
 
-    ScreenScaffold(title = "Heart rate recovery", subtitle = "How fast your heart settles after effort") {
+    ScreenScaffold(title = "Cardio fitness", subtitle = "Your usual route, and how fast your heart settles") {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
             val d = data
             if (d == null) {
                 NoopCard { Text("Reading your workouts…", style = NoopType.subhead, color = Palette.textSecondary) }
             } else {
                 val cardio = d.rows.filter { it.cardio }
+                RouteCard(d.routes, zone)
                 LatestCard(cardio, zone)
                 if (d.rows.isNotEmpty()) HistoryCard(d.rows, zone)
                 if (d.unread > 0) {
@@ -120,7 +124,7 @@ fun HrrScreen(viewModel: AppViewModel) {
 private fun LatestCard(cardio: List<HrrRow>, zone: ZoneId) {
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            PersonalCardLabel("Latest cardio session")
+            PersonalCardLabel("Heart rate recovery · latest cardio session")
             val latest = cardio.firstOrNull()
             if (latest == null) {
                 Text("No cardio session to read yet", style = NoopType.headline, color = Palette.textPrimary)
@@ -200,3 +204,47 @@ private fun androidx.compose.foundation.layout.RowScope.Cell(text: String, stron
 private val HRR_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 
 private fun dayLabel(at: Long, zone: ZoneId): String = Instant.ofEpochSecond(at).atZone(zone).format(HRR_DAY)
+
+/** The wearer's most-run route: the latest run against their usual for it. */
+@Composable
+private fun RouteCard(routes: List<RouteGroup>, zone: ZoneId) {
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Same-route benchmark")
+            val group = routes.firstOrNull()
+            val c = group?.let { RouteBenchmark.compare(it) }
+            if (group == null || c == null) {
+                Text("No repeated route yet", style = NoopType.headline, color = Palette.textPrimary)
+                Text(
+                    "It appears once the same activity has been logged ${RouteBenchmark.MIN_RUNS} times over about the same distance, with GPS distance and heart rate.",
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
+                return@Column
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
+                    Text("${c.latest.avgHr}", style = NoopType.title1, color = Palette.textPrimary)
+                    Gap(6.dp)
+                    Text("bpm, usual ${Math.round(c.usualHr)}", style = NoopType.subhead, color = Palette.textTertiary)
+                }
+                Sparkline(group.runs.take(12).reversed().map { it.metresPerBeat }, description = "Ground covered per heartbeat over recent runs of this route")
+            }
+            Text(
+                String.format(
+                    java.util.Locale.US, "%s, %.1f km, %s. %d min, usual %d.",
+                    group.sport, group.distanceM / 1000.0, dayLabel(c.latest.endTs, zone), Math.round(c.latest.minutes), Math.round(c.usualMinutes),
+                ),
+                style = NoopType.subhead,
+                color = Palette.textSecondary,
+            )
+            Text(RouteBenchmark.verdict(c), style = NoopType.subhead, color = Palette.textSecondary)
+            Text(
+                "Usual is the middle of your ${c.earlierRuns} runs before this one. Heat, hills, sleep and illness all move it; " +
+                    "a rise that lasts several runs is the thing to notice. The trend line is ground covered per heartbeat.",
+                style = NoopType.caption,
+                color = Palette.textTertiary,
+            )
+        }
+    }
+}

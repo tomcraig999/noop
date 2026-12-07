@@ -62,6 +62,13 @@ class MovementStore(private val prefs: SharedPreferences) {
     /** Every heat session the wearer has logged. */
     fun recoveries(): List<RecoverySession> = RecoveryCodec.decode(prefs.getString(KEY_RECOVERY, null))
 
+    /** Long workouts the wearer has said are right as logged. */
+    fun leftAlone(): Set<String> = prefs.getStringSet(KEY_GUARD_LEFT, emptySet()).orEmpty()
+
+    fun leaveAlone(key: String) {
+        prefs.edit().putStringSet(KEY_GUARD_LEFT, leftAlone() + key).apply()
+    }
+
     /** Empties the old preferences list once its sessions have been moved into the workout table. */
     fun clearRecoveries() {
         prefs.edit().remove(KEY_RECOVERY).commit()
@@ -98,6 +105,7 @@ class MovementStore(private val prefs: SharedPreferences) {
         private const val KEY_OVERRIDES = "mealOverrides"
         private const val KEY_MEALS = "mealLog"
         private const val KEY_RECOVERY = "recoveryLog"
+        private const val KEY_GUARD_LEFT = "guardLeftAlone"
         private const val KEY_SESSION = "session"
         private const val KEY_SESSION_NEXT = "sessionNextCheckMs"
 

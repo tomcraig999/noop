@@ -508,7 +508,31 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
         }
         }
 
-        // Quick log: a meal in one tap, a nap, a heat session. Always here, whatever else is done.
+        // A workout left running distorts everything built on workouts, so say so here.
+        val workoutRows by viewModel.workouts.collectAsState()
+        val leftAlone = remember(reloadKey) { movementStore.leftAlone() }
+        val unfinished = workoutRows.count { WorkoutGuard.isSuspect(it) && WorkoutGuard.key(it) !in leftAlone }
+        if (unfinished > 0) {
+            NoopCard(tint = Palette.statusWarning) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clickable(onClickLabel = "Open Movement") { PersonalNav.open(PersonalNav.ROUTE_MOVEMENT) },
+                ) {
+                    Text(
+                        if (unfinished == 1) "1 workout looks unfinished" else "$unfinished workouts look unfinished",
+                        style = NoopType.body,
+                        color = Palette.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("Fix ›", style = NoopType.subhead, color = Palette.statusWarning)
+                }
+            }
+        }
+
+        // Quick log: a meal in one tap and a nap. Always here, whatever else is done.
         QuickLogCard(viewModel)
 
         // Live heart rate: one slim row, one tap to the Live screen.

@@ -82,10 +82,23 @@ object MyDayActions {
     suspend fun syncJournal(store: MyDayStore, repo: WhoopRepository, today: LocalDate = LocalDate.now()) {
         val config = store.config()
         if (config.supplements.isEmpty()) return
-        val taken = store.takenOn(today.toString())
+        // Yesterday is over, so its answers are final: yes for what was ticked, no for what was not.
+        // Only for a day the list was used at all; an untouched day says nothing either way.
+        val yesterday = today.minusDays(1).toString()
+        val tickedYesterday = store.takenOn(yesterday)
+        if (tickedYesterday.isNotEmpty()) repo.upsertJournal(journalRows(config, tickedYesterday, today.toString()))
+
+        // Today is still running. Record what has been taken, and say "no" only to correct an answer
+        // already written (a tick that was undone). A supplement due this evening is not a missed one
+        // at midday, so it gets no row until the day is over.
         val key = today.plusDays(1).toString()
-        repo.upsertJournal(journalRows(config, taken, key))
+        val written = runCatching { repo.journal(JOURNAL_DEVICE_ID, key, key).map { it.question }.toSet() }.getOrDefault(emptySet())
+        repo.upsertJournal(todayRows(config, store.takenOn(today.toString()), key, written))
     }
+
+    /** Today's rows: every yes, and a no only for a question that already has an answer. */
+    fun todayRows(config: MyDayConfig, taken: Set<String>, journalDay: String, alreadyWritten: Set<String>): List<JournalEntry> =
+        journalRows(config, taken, journalDay).filter { it.answeredYes || it.question in alreadyWritten }
 
     /** Pure row builder, split out so the mapping is unit-testable without a database. */
     fun journalRows(config: MyDayConfig, taken: Set<String>, journalDay: String): List<JournalEntry> =

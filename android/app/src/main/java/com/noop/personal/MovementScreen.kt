@@ -142,6 +142,7 @@ fun MovementScreen(viewModel: AppViewModel) {
 
     ScreenScaffold(title = "Movement", subtitle = "Small bursts, especially after meals") {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+            UnfinishedWorkoutsCard(viewModel)
 
             NoopCard {
                 Row(
@@ -275,8 +276,8 @@ fun MovementScreen(viewModel: AppViewModel) {
                         .clickable(onClickLabel = "Open heart rate recovery") { PersonalNav.open(PersonalNav.ROUTE_HRR) },
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        PersonalCardLabel("Heart rate recovery")
-                        Text("How fast your heart settles after each workout", style = NoopType.subhead, color = Palette.textSecondary)
+                        PersonalCardLabel("Cardio fitness")
+                        Text("Your usual route, and how fast your heart settles after a workout", style = NoopType.subhead, color = Palette.textSecondary)
                     }
                     Text("›", style = NoopType.title2, color = Palette.textTertiary)
                 }
@@ -707,7 +708,8 @@ fun NativeWorkoutWatcher(viewModel: AppViewModel) {
         val store = MovementStore.get(context)
         val current = store.session()
         val workout = active
-        if (workout != null && !workout.gpsEnabled) {
+        // GPS workouts are included: a run left running for two days is exactly what this check is for.
+        if (workout != null) {
             sawActive = true
             // Never displace a session the wearer started on the Movement screen.
             if (current == null || (current.native && current.startMs != workout.startMs)) {
@@ -736,4 +738,73 @@ internal fun cooldownText(startBpm: Int, nowBpm: Int): String = when {
     startBpm <= 0 -> "Heart rate $nowBpm now. The full figures appear under Heart rate recovery after the next sync."
     nowBpm <= 0 -> "Heart rate $startBpm at finish. Waiting for a live reading."
     else -> "Heart rate $startBpm at finish, $nowBpm now: " + (if (startBpm - nowBpm >= 0) "down ${startBpm - nowBpm}" else "up ${nowBpm - startBpm}") + "."
+}
+
+/**
+ * Lists workouts logged as lasting four hours or more, each with where the strap's heart rate says the
+ * effort stopped, and offers to cut it there. Shows nothing when there are none.
+ */
+@Composable
+fun UnfinishedWorkoutsCard(viewModel: AppViewModel) {
+    val context = LocalContext.current
+    val store = remember { MovementStore.get(context) }
+    val workouts by viewModel.workouts.collectAsState()
+    val today by viewModel.today.collectAsState()
+    var left by remember { mutableStateOf(store.leftAlone()) }
+    val candidates = workouts.filter { WorkoutGuard.isSuspect(it) && WorkoutGuard.key(it) !in left }
+    var suspects by remember { mutableStateOf<List<SuspectWorkout>>(emptyList()) }
+    val threshold = WorkoutGuard.quietThreshold(today?.restingHr)
+
+    LaunchedEffect(candidates.map { WorkoutGuard.key(it) }) {
+        suspects = withContext(Dispatchers.IO) {
+            candidates.map { row ->
+                val minutes = runCatching {
+                    viewModel.repo.hrBucketsUnion(viewModel.activeStrapId, row.startTs, row.endTs, bucketSeconds = 60L)
+                        .map { HrMinute(it.bucket, it.avgBpm) }
+                }.getOrDefault(emptyList())
+                SuspectWorkout(row, WorkoutGuard.suggestedEnd(row.startTs, row.endTs, minutes, threshold))
+            }
+        }
+    }
+    if (suspects.isEmpty()) return
+
+    NoopCard(tint = Palette.statusWarning) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Workouts that look unfinished", color = Palette.statusWarning)
+            Text(
+                "These were logged as lasting four hours or more, which usually means one was never ended. They distort your totals until fixed.",
+                style = NoopType.subhead,
+                color = Palette.textSecondary,
+            )
+            for (s in suspects) {
+                val row = s.row
+                val logged = WorkoutGuard.duration(row.endTs - row.startTs)
+                Text(
+                    "${row.sport}, ${clockText(context, row.startTs)} on ${MealInsights.dayKey(row.startTs)}, logged as $logged." +
+                        (s.suggestedEnd?.let { " Heart rate settled after ${WorkoutGuard.duration(it - row.startTs)}." }
+                            ?: " The strap's heart rate does not show where the effort stopped. Edit it on the Workouts screen."),
+                    style = NoopType.body,
+                    color = Palette.textPrimary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    s.suggestedEnd?.let { end ->
+                        NoopButton(text = "Trim to ${WorkoutGuard.duration(end - row.startTs)}", modifier = Modifier.weight(1f)) {
+                            viewModel.saveManualWorkout(WorkoutGuard.trimmed(row, end), replacing = row)
+                            suspects = suspects - s
+                        }
+                    }
+                    NoopButton(text = "It's right", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
+                        store.leaveAlone(WorkoutGuard.key(row))
+                        left = store.leftAlone()
+                        suspects = suspects - s
+                    }
+                }
+            }
+            Text(
+                "Trimming keeps the start and the activity. Distance and calories are cleared, since they covered the whole stretch; heart rate and Effort are worked out again.",
+                style = NoopType.caption,
+                color = Palette.textTertiary,
+            )
+        }
+    }
 }

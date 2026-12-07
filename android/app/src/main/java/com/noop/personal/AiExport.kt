@@ -40,6 +40,10 @@ data class ExportInput(
     /** Plain-English lines already worked out elsewhere: this week's report and the meal findings. */
     val summaryLines: List<String>,
     val zone: ZoneId = ZoneId.systemDefault(),
+    /** Each night's main sleep: the day it ended, then start and end in epoch seconds. */
+    val sleeps: List<Triple<String, Long, Long>> = emptyList(),
+    /** Journal questions the app answers by itself. */
+    val automaticQuestions: Set<String> = emptySet(),
 )
 
 /**
@@ -59,7 +63,9 @@ object AiExportBuilder {
     val NOTES: List<String> = listOf(
         "All data is one person's, recorded by a WHOOP strap and scored on their phone by the NOOP app, plus what they logged by hand.",
         "recovery_pct, effort and the sleep figures are NOOP's own calculations. They are not WHOOP's scores and should not be compared with WHOOP's published averages.",
-        "effort is on a 0 to 21 scale.",
+        "effort is on a 0 to 100 scale, for a day and for a single workout alike.",
+        "sleep_efficiency_pct is the share of time in bed spent asleep, as a percentage.",
+        "In journal entries, written_by_app true means the app recorded the answer itself (a ticked supplement, a logged walk, a heat session); false means the person answered it by hand. A supplement not yet ticked today has no entry until the day is over.",
         "A night's figures (sleep, hrv_ms, resting_hr, recovery_pct) are filed under the day the night ended.",
         "A journal answer is filed under the day AFTER the thing it describes, which is the app's convention: something done on the 3rd appears under the 4th.",
         "Workouts named Sauna, Steam room or Hot bath are heat sessions. Their heart rate is left out of effort.",
@@ -72,13 +78,15 @@ object AiExportBuilder {
         val cutoffKey = cutoffDay.toString()
         val cutoffTs = cutoffDay.atStartOfDay(zone).toEpochSecond()
 
+        val sleepByDay = input.sleeps.associate { it.first to (it.second to it.third) }
         val daily = JSONArray()
         for (d in input.days.filter { it.day >= cutoffKey }.sortedBy { it.day }) {
             val o = JSONObject().put("day", d.day)
             d.recovery?.let { o.put("recovery_pct", round1(it)) }
             d.strain?.let { o.put("effort", round1(it)) }
             d.totalSleepMin?.let { o.put("sleep_min", Math.round(it)) }
-            d.efficiency?.let { o.put("sleep_efficiency_pct", round1(it)) }
+            PersonalData.efficiencyPercent(d.efficiency)?.let { o.put("sleep_efficiency_pct", round1(it)) }
+            sleepByDay[d.day]?.let { (start, end) -> o.put("sleep_start", iso(start, zone)).put("sleep_end", iso(end, zone)) }
             d.deepMin?.let { o.put("deep_min", Math.round(it)) }
             d.remMin?.let { o.put("rem_min", Math.round(it)) }
             d.lightMin?.let { o.put("light_min", Math.round(it)) }
@@ -142,6 +150,7 @@ object AiExportBuilder {
         val journal = JSONArray()
         for (j in input.journal.filter { it.day >= cutoffKey }.sortedWith(compareBy({ it.day }, { it.question }))) {
             val o = JSONObject().put("filed_under_day", j.day).put("question", j.question).put("yes", j.answeredYes)
+                .put("written_by_app", j.question in input.automaticQuestions)
             j.numericValue?.let { o.put("number", it) }
             journal.put(o)
         }
@@ -259,6 +268,8 @@ object AiExporter {
                 generatedAt = LocalDateTime.now(), periodDays = period, age = profile.age, sex = profile.sex,
                 days = days, workouts = workouts, readings = readings, stack = myDay.config(), takenLog = myDay.log(),
                 moves = movement.entries(), meals = movement.meals(), journal = journal, summaryLines = summary, zone = zone,
+                sleeps = PersonalData.sleepTimes(repo, deviceId, zone),
+                automaticQuestions = PersonalJournal.automaticQuestions(app),
             ),
         )
     }

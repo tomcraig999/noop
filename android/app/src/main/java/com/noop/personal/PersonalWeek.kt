@@ -48,6 +48,8 @@ object PersonalWeek {
         today: LocalDate,
         use24Hour: Boolean,
         zone: ZoneId = ZoneId.systemDefault(),
+        /** Minute of the day now; the end of the day by default, which counts every slot as due. */
+        nowMinute: Int = 24 * 60,
     ): List<WeekSection> {
         val thisWeek = daysSoFar(today)
         val lastWeek = previousWeek(today)
@@ -71,12 +73,25 @@ object PersonalWeek {
             out.add(WeekSection("Blood pressure", "${avg.first}/${avg.second}", lines))
         }
 
-        // Supplements
-        MyDayLogic.adherencePercent(stack, takenLog, thisWeek)?.let { pct ->
+        // Supplements. Today counts only for the slots whose time has already come, so an evening
+        // supplement is not a missed one in the morning.
+        val todayKey = today.toString()
+        fun due(day: String): List<Supplement> = when {
+            day < todayKey -> stack.supplements
+            day == todayKey -> stack.supplements.filter { stack.minuteFor(it.slot) <= nowMinute }
+            else -> emptyList()
+        }
+        fun adherence(days: List<String>): Int? {
+            val expected = days.sumOf { due(it).size }
+            if (expected == 0) return null
+            val taken = days.sumOf { day -> due(day).count { takenLog[day]?.containsKey(it.id) == true } }
+            return Math.round(taken * 100.0 / expected).toInt()
+        }
+        adherence(thisWeek)?.let { pct ->
             val lines = ArrayList<String>()
-            MyDayLogic.adherencePercent(stack, takenLog, lastWeek)?.let { lines.add("Week before: $it%") }
+            adherence(lastWeek)?.let { lines.add("Week before: $it%") }
             val missed = stack.supplements
-                .map { s -> s to thisWeek.count { takenLog[it]?.containsKey(s.id) != true } }
+                .map { s -> s to thisWeek.count { day -> s in due(day) && takenLog[day]?.containsKey(s.id) != true } }
                 .filter { it.second > 0 }
                 .sortedByDescending { it.second }
             if (missed.isEmpty()) {
@@ -159,6 +174,7 @@ object PersonalWeekNotifier {
         return PersonalWeek.build(
             readings, BpPrefs(app).target(), myDay.config(), myDay.log(), movement.entries(), movement.meals(),
             today, com.noop.ui.ClockPrefs.uses24Hour(app),
+            nowMinute = if (today == LocalDate.now()) java.time.LocalTime.now().toSecondOfDay() / 60 else 24 * 60,
         )
     }
 

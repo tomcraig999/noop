@@ -127,6 +127,12 @@ class PersonalBatteryWorker(context: Context, params: WorkerParameters) : Corout
         // The same half-hourly wake-up also writes out the light log and posts the weekly report when due.
         runCatching { LightLog.flush() }
         runCatching { PersonalWeekNotifier.maybeNotify(applicationContext) }
+        // Close off yesterday's supplement answers even on a day nothing is ticked.
+        runCatching {
+            (applicationContext as? com.noop.NoopApplication)?.repository?.let {
+                MyDayActions.syncJournal(MyDayStore.get(applicationContext), it)
+            }
+        }
         runCatching { AiExporter.maybeDaily(applicationContext) }
         return Result.success()
     }

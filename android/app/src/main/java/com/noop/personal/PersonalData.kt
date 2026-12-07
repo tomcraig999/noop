@@ -23,8 +23,27 @@ object PersonalData {
     const val ANALYSIS_DAYS = 120L
 
     fun nightMetrics(days: List<DailyMetric>): Map<String, NightMetric> = days.associate {
-        it.day to NightMetric(it.avgHrv, it.restingHr?.toDouble(), it.totalSleepMin, it.efficiency, it.recovery)
+        it.day to NightMetric(it.avgHrv, it.restingHr?.toDouble(), it.totalSleepMin, efficiencyPercent(it.efficiency), it.recovery)
     }
+
+    /**
+     * Sleep efficiency as a percentage. The database holds it as a fraction of time in bed (0.91);
+     * a value above 1 is taken to be a percentage already, as the Sleep screen also allows for.
+     */
+    fun efficiencyPercent(stored: Double?): Double? = stored?.let { if (it <= 1.0) it * 100.0 else it }
+
+    /** Each night's main sleep as (day it ended, start, end), epoch seconds. */
+    suspend fun sleepTimes(repo: WhoopRepository, deviceId: String, zone: ZoneId): List<Triple<String, Long, Long>> =
+        withContext(Dispatchers.IO) {
+            val cutoff = LocalDate.now().minusDays(400L).atStartOfDay(zone).toEpochSecond()
+            runCatching { repo.sleepSessionsMerged(deviceId, cutoff, System.currentTimeMillis() / 1000L + 86_400L) }
+                .getOrDefault(emptyList())
+                .groupBy { MealInsights.dayKey(it.endTs, zone) }
+                .map { (day, sessions) ->
+                    val main = sessions.maxByOrNull { it.endTs - it.startTs }!!
+                    Triple(day, main.startTsAdjusted ?: main.startTs, main.endTs)
+                }
+        }
 
     /** Each night's main sleep start, filed under the day the night ended, as the daily rows are. */
     suspend fun nights(repo: WhoopRepository, deviceId: String, days: List<DailyMetric>, zone: ZoneId): NightData =
