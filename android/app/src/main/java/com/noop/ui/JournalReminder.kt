@@ -76,8 +76,11 @@ fun JournalReminderCard(
     // today" state stay current after the user logs the journal and comes back. Mirrors AutoWorkoutNudge.
     LaunchedEffect(days) {
         loggedDays = runCatching {
-            viewModel.repo.journal(JOURNAL_DEVICE_ID, dayKeys.first(), todayKey)
-                .map { it.day }.toSet()
+            // Fork-only: count only what the wearer answered by hand (see the Sleep screen's prompt).
+            com.noop.personal.PersonalJournal.byHand(
+                viewModel.repo.journal(JOURNAL_DEVICE_ID, dayKeys.first(), todayKey),
+                com.noop.personal.PersonalJournal.automaticQuestions(context),
+            ).map { it.day }.toSet()
         }.getOrNull()
     }
 

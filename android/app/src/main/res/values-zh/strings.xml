@@ -10,6 +10,7 @@
     <string name="nav_blood_pressure">Blood pressure</string>
     <string name="nav_movement">Movement</string>
     <string name="nav_meals">Meals</string>
+    <string name="nav_ai_export">AI export</string>
     <string name="nav_norms">How you compare</string>
     <string name="nav_hrr">Heart rate recovery</string>
     <string name="nav_experiments">Experiments</string>

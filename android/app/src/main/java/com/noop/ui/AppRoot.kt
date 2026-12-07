@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Air
@@ -153,6 +154,8 @@ internal enum class Destination(
     HeartRateRecovery("hrr", R.string.nav_hrr, Icons.Filled.MonitorHeart),
     // Fork-only: supplement, blood pressure and evening-light comparisons against the night.
     Experiments("experiments", R.string.nav_experiments, Icons.Filled.Science),
+    // Fork-only: the wearer's data as one file for an AI agent.
+    AiExport("ai_export", R.string.nav_ai_export, Icons.Filled.Share),
     // Fork-only: the wearer's averages beside published reference figures.
     Norms("norms", R.string.nav_norms, Icons.Filled.Groups),
     // Fork-only: the week in review with the fork's own figures added.
@@ -274,7 +277,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = true),
     DrawerGroup("Data", R.string.more_group_data, listOf(
         Destination.FusedRecord, Destination.AppleHealth, Destination.DataSources,
-        Destination.BackupSync, Destination.Devices, Destination.NoopLimitations,
+        Destination.BackupSync, Destination.AiExport, Destination.Devices, Destination.NoopLimitations,
     ), defaultExpanded = false),
     DrawerGroup("App", R.string.more_group_app, listOf(
         Destination.Automations, Destination.SmartAlarm, Destination.Notifications,
@@ -803,6 +806,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.Experiments.route) { com.noop.personal.ExperimentsScreen(viewModel) }
                 composable(Destination.HeartRateRecovery.route) { com.noop.personal.HrrScreen(viewModel) }
                 composable(Destination.Norms.route) { com.noop.personal.NormsScreen(viewModel) }
+                composable(Destination.AiExport.route) { com.noop.personal.AiExportScreen(viewModel) }
                 composable(Destination.PersonalWeek.route) { com.noop.personal.PersonalWeekScreen(viewModel) }
                 composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
                 composable(Destination.Rhythm.route) {

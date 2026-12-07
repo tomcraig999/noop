@@ -411,7 +411,12 @@ fun SleepScreen(
             // which never sets KEY_LAST_JOURNAL_PROMPT, so the once-per-day dedup alone would still pop
             // this sheet. Reuse the SAME completion signal the Today card uses (repo.journal for today).
             val loggedToday = runCatching {
-                vm.repo.journal(JOURNAL_DEVICE_ID, today, today).any { it.day == today }
+                // Fork-only: an answer the app wrote for the wearer (a ticked supplement, a logged walk, a
+                // sauna) is not the journal being filled in, and must not silence this prompt.
+                com.noop.personal.PersonalJournal.byHand(
+                    vm.repo.journal(JOURNAL_DEVICE_ID, today, today),
+                    com.noop.personal.PersonalJournal.automaticQuestions(context),
+                ).any { it.day == today }
             }.getOrDefault(false)
             if (loggedToday) return@LaunchedEffect
             val prefs = NoopPrefs.of(context)
