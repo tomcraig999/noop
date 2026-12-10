@@ -13,6 +13,7 @@
     <string name="nav_movement">Movement</string>
     <string name="nav_meals">Meals</string>
     <string name="nav_ai_export">AI export</string>
+    <string name="nav_personal_voice">Voice</string>
     <string name="nav_norms">How you compare</string>
     <string name="nav_hrr">Cardio fitness</string>
     <string name="nav_experiments">Experiments</string>

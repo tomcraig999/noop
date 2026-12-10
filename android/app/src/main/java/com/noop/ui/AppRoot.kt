@@ -156,6 +156,8 @@ internal enum class Destination(
     Experiments("experiments", R.string.nav_experiments, Icons.Filled.Science),
     // Fork-only: the wearer's data as one file for an AI agent.
     AiExport("ai_export", R.string.nav_ai_export, Icons.Filled.Share),
+    // Fork-only: spoken announcements.
+    PersonalVoice("personal_voice", R.string.nav_personal_voice, Icons.Filled.Notifications),
     // Fork-only: the wearer's averages beside published reference figures.
     Norms("norms", R.string.nav_norms, Icons.Filled.Groups),
     // Fork-only: the week in review with the fork's own figures added.
@@ -277,7 +279,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = true),
     DrawerGroup("Data", R.string.more_group_data, listOf(
         Destination.FusedRecord, Destination.AppleHealth, Destination.DataSources,
-        Destination.BackupSync, Destination.AiExport, Destination.Devices, Destination.NoopLimitations,
+        Destination.BackupSync, Destination.AiExport, Destination.PersonalVoice, Destination.Devices, Destination.NoopLimitations,
     ), defaultExpanded = false),
     DrawerGroup("App", R.string.more_group_app, listOf(
         Destination.Automations, Destination.SmartAlarm, Destination.Notifications,
@@ -807,6 +809,7 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.HeartRateRecovery.route) { com.noop.personal.HrrScreen(viewModel) }
                 composable(Destination.Norms.route) { com.noop.personal.NormsScreen(viewModel) }
                 composable(Destination.AiExport.route) { com.noop.personal.AiExportScreen(viewModel) }
+                composable(Destination.PersonalVoice.route) { com.noop.personal.VoiceScreen() }
                 composable(Destination.PersonalWeek.route) { com.noop.personal.PersonalWeekScreen(viewModel) }
                 composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
                 composable(Destination.Rhythm.route) {

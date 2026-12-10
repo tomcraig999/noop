@@ -1561,6 +1561,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _activeWorkout = MutableStateFlow<ActiveWorkout?>(null)
     val activeWorkout: StateFlow<ActiveWorkout?> = _activeWorkout.asStateFlow()
+    // Fork-only: spoken announcements during a workout (each kilometre, heart rate on a timer).
+    init { com.noop.personal.PersonalVoice.attach(appContext, viewModelScope, activeWorkout, bpm) }
     private val _lastWorkout = MutableStateFlow<WorkoutRow?>(null)
     val lastWorkout: StateFlow<WorkoutRow?> = _lastWorkout.asStateFlow()
 
@@ -3223,7 +3225,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val previous = lastZone
         lastZone = zone
         val loops = zoneCoachBuzzLoops(previous, zone, _zoneCoachRecovery.value)
-        if (loops > 0) ble.buzz(loops)
+        // Fork-only: the alert can be spoken in place of, or as well as, the vibration.
+        if (loops > 0 && com.noop.personal.PersonalVoice.zoneCue(appContext, zone)) ble.buzz(loops)
     }
 
     override fun onCleared() {
