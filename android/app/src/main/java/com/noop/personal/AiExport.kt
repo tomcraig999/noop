@@ -406,6 +406,23 @@ object PersonalJournal {
             "$day|${s.kind.journalQuestion}"
         }.toSet()
 
+    /**
+     * Questions the morning pre-fill leaves alone: the ones the app answers, and any taken off the
+     * form. Compared without regard to case or surrounding space, as the journal's own catalog does.
+     */
+    fun notCopiedForward(context: Context, hiddenQuestions: List<String>): Set<String> =
+        (automaticQuestions(context) + hiddenQuestions).map { norm(it) }.toSet()
+
+    private fun norm(question: String): String = question.trim().lowercase()
+
+    /** True when today holds no answer the wearer gave: only then is yesterday copied forward. */
+    fun needsPrefill(todayQuestions: Set<String>, notCopied: Set<String>): Boolean =
+        todayQuestions.none { norm(it) !in notCopied }
+
+    /** Yesterday's hand-given answers, which become today's starting point. */
+    fun copiedForward(yesterday: Map<String, Boolean>, notCopied: Set<String>): Map<String, Boolean> =
+        yesterday.filterKeys { norm(it) !in notCopied }
+
     /** The entries the wearer answered by hand. */
     fun byHand(entries: List<JournalEntry>, automatic: Set<String>): List<JournalEntry> =
         entries.filterNot { it.question in automatic }

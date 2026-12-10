@@ -251,4 +251,24 @@ class Build20Test {
         assertNull("a meal after the night began belongs to another night", PersonalJournalAuto.ateCloseToBedtime(at(16, 22, 0), at(16, 21, 30)))
         @Suppress("UNUSED_VARIABLE") val unused: JournalEntry? = null
     }
+
+    // ---- Morning pre-fill ----
+
+    @Test
+    fun yesterdaysOwnAnswersAreCopiedForwardButNotTheAppsOrRetiredOnes() {
+        val notCopied = setOf("did you take zinc?", "did you move after meals?", "did you have caffeine late in the day?")
+        // Only the app has written today: the day still needs its pre-fill.
+        assertTrue(PersonalJournal.needsPrefill(setOf("Did you take Zinc?", "Did you move after meals?"), notCopied))
+        assertTrue(PersonalJournal.needsPrefill(emptySet(), notCopied))
+        // One answer given by hand: the day is started and nothing is copied over it.
+        assertFalse(PersonalJournal.needsPrefill(setOf("Did you take Zinc?", "Did you drink any alcohol?"), notCopied))
+        val yesterday = mapOf(
+            "Did you drink any alcohol?" to false, "Did you read before bed?" to true,
+            "Did you take Zinc?" to true, "Did you have caffeine late in the day? " to false,
+        )
+        assertEquals(
+            mapOf("Did you drink any alcohol?" to false, "Did you read before bed?" to true),
+            PersonalJournal.copiedForward(yesterday, notCopied),
+        )
+    }
 }

@@ -247,10 +247,17 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
             .associate { it.question to it.numericValue!! }
         // Pre-fill from last night when opening today's journal with no entries yet, makes
         // recurring patterns (e.g. no alcohol, read before bed) one tap to confirm instead of re-enter.
-        if (answers.isEmpty() && dayOffset == 0L) {
-            val yesterdayAnswers = native
-                .filter { it.day == journalDayKey(1L) }
-                .associate { it.question to it.answeredYes }
+        // Fork-only: answers the app wrote itself (a ticked supplement, a logged walk) do not make the
+        // day "started", and are not copied forward. Upstream tested answers.isEmpty(), which those
+        // rows made false every morning, so the pre-fill never ran.
+        val personalNotCopied = com.noop.personal.PersonalJournal.notCopiedForward(
+            ctx, catalogItems.filter { it.hidden }.map { it.canonical },
+        )
+        if (com.noop.personal.PersonalJournal.needsPrefill(answers.keys, personalNotCopied) && dayOffset == 0L) {
+            val yesterdayAnswers = com.noop.personal.PersonalJournal.copiedForward(
+                native.filter { it.day == journalDayKey(1L) }.associate { it.question to it.answeredYes },
+                personalNotCopied,
+            )
             if (yesterdayAnswers.isNotEmpty()) {
                 // Upsert real rows for today so the effects engine counts the day as logged
                 // and onClear can delete the row it finds. Without this the chips looked
@@ -259,7 +266,7 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
                 vm.repo.upsertJournal(yesterdayAnswers.map { (q, yes) ->
                     JournalEntry(JOURNAL_DEVICE_ID, key, q, yes)
                 })
-                answers = yesterdayAnswers
+                answers = answers + yesterdayAnswers
                 preFilledFromYesterday = true
             } else {
                 preFilledFromYesterday = false
