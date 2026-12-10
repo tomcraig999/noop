@@ -44,6 +44,13 @@ data class ExportInput(
     val sleeps: List<Triple<String, Long, Long>> = emptyList(),
     /** Journal questions the app answers by itself. */
     val automaticQuestions: Set<String> = emptySet(),
+    /**
+     * Heat-session questions (sauna, steam room, hot bath) are also answered by hand on days with no
+     * logged session, so for those the question alone does not say who wrote the answer. This holds
+     * "day|question" for each answer a logged session stands behind.
+     */
+    val heatQuestions: Set<String> = emptySet(),
+    val heatAnswersFromSessions: Set<String> = emptySet(),
 )
 
 /**
@@ -65,12 +72,21 @@ object AiExportBuilder {
         "recovery_pct, effort and the sleep figures are NOOP's own calculations. They are not WHOOP's scores and should not be compared with WHOOP's published averages.",
         "effort is on a 0 to 100 scale, for a day and for a single workout alike.",
         "sleep_efficiency_pct is the share of time in bed spent asleep, as a percentage.",
-        "In journal entries, written_by_app true means the app recorded the answer itself (a ticked supplement, a logged walk, a heat session); false means the person answered it by hand. A supplement not yet ticked today has no entry until the day is over.",
+        "In journal entries, written_by_app true means the app recorded the answer itself (a ticked supplement, a logged walk, a heat session logged as a workout); false means the person answered it by hand. A supplement not yet ticked today has no entry until the day is over.",
+        "Meals are named by the slot they were logged in (Breakfast, Lunch, Dinner), not by what was eaten. last_of_day true marks the day's final meal: one logged as Dinner, or eaten from 14:00 on. A day with no such meal has no last_of_day entry, which means it was not logged, not that nothing was eaten.",
         "A night's figures (sleep, hrv_ms, resting_hr, recovery_pct) are filed under the day the night ended.",
         "A journal answer is filed under the day AFTER the thing it describes, which is the app's convention: something done on the 3rd appears under the 4th.",
         "Workouts named Sauna, Steam room or Hot bath are heat sessions. Their heart rate is left out of effort.",
         "Times are local to the person. Empty or missing fields mean the app has no value, not zero.",
     )
+
+    /**
+     * Whether the app wrote a journal answer. For a heat question that is only true where a logged
+     * session stands behind the answer; every other sauna answer was given by hand.
+     */
+    fun writtenByApp(day: String, question: String, input: ExportInput): Boolean =
+        if (question in input.heatQuestions) "$day|$question" in input.heatAnswersFromSessions
+        else question in input.automaticQuestions
 
     fun json(input: ExportInput): JSONObject {
         val zone = input.zone
@@ -144,13 +160,15 @@ object AiExportBuilder {
 
         val meals = JSONArray()
         for (e in input.meals.filter { it.at >= cutoffTs }.sortedBy { it.at }) {
-            meals.put(JSONObject().put("at", iso(e.at, zone)).put("meal", e.meal.label))
+            val o = JSONObject().put("at", iso(e.at, zone)).put("meal", e.meal.label)
+            if (MealInsights.lastMeal(input.meals, MealInsights.dayKey(e.at, zone), zone) == e) o.put("last_of_day", true)
+            meals.put(o)
         }
 
         val journal = JSONArray()
         for (j in input.journal.filter { it.day >= cutoffKey }.sortedWith(compareBy({ it.day }, { it.question }))) {
             val o = JSONObject().put("filed_under_day", j.day).put("question", j.question).put("yes", j.answeredYes)
-                .put("written_by_app", j.question in input.automaticQuestions)
+                .put("written_by_app", writtenByApp(j.day, j.question, input))
             j.numericValue?.let { o.put("number", it) }
             journal.put(o)
         }
@@ -270,6 +288,8 @@ object AiExporter {
                 moves = movement.entries(), meals = movement.meals(), journal = journal, summaryLines = summary, zone = zone,
                 sleeps = PersonalData.sleepTimes(repo, deviceId, zone),
                 automaticQuestions = PersonalJournal.automaticQuestions(app),
+                heatQuestions = RecoveryKind.entries.map { it.journalQuestion }.toSet(),
+                heatAnswersFromSessions = PersonalJournal.heatAnswers(RecoveryActivities.sessions(workouts), zone),
             ),
         )
     }
@@ -348,6 +368,13 @@ object PersonalJournal {
 
     fun automaticQuestions(supplementQuestions: List<String>): Set<String> =
         supplementQuestions.toSet() + MovementLogic.JOURNAL_QUESTION + RecoveryKind.entries.map { it.journalQuestion }
+
+    /** "journal day|question" for every heat answer that a logged session accounts for. */
+    fun heatAnswers(sessions: List<RecoverySession>, zone: ZoneId = ZoneId.systemDefault()): Set<String> =
+        sessions.map { s ->
+            val day = LocalDate.parse(MealInsights.dayKey(s.start, zone)).plusDays(1).toString()
+            "$day|${s.kind.journalQuestion}"
+        }.toSet()
 
     /** The entries the wearer answered by hand. */
     fun byHand(entries: List<JournalEntry>, automatic: Set<String>): List<JournalEntry> =

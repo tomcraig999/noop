@@ -55,10 +55,15 @@ data class MovePreset(
     }
 }
 
+/**
+ * The day's three meal slots. The default times are the wearer's own pattern (a last meal in
+ * mid-afternoon), so a meal eaten around 15:00 is the day's dinner and not a late lunch. Each is
+ * adjustable in Movement settings.
+ */
 enum class Meal(val key: String, val label: String, val defaultMinute: Int) {
-    BREAKFAST("breakfast", "Breakfast", 8 * 60),
-    LUNCH("lunch", "Lunch", 13 * 60),
-    DINNER("dinner", "Dinner", 19 * 60 + 30);
+    BREAKFAST("breakfast", "Breakfast", 8 * 60 + 30),
+    LUNCH("lunch", "Lunch", 12 * 60 + 45),
+    DINNER("dinner", "Dinner", 15 * 60 + 15);
 
     companion object {
         fun fromKey(key: String?): Meal? = entries.firstOrNull { it.key == key }
@@ -149,9 +154,21 @@ object MovementLogic {
         times.filter { (_, minute) -> minute <= nowMinute && nowMinute - minute <= AFTER_MEAL_WINDOW_MINUTES }
             .maxByOrNull { it.value }?.key
 
-    /** Which meal "I've just eaten" refers to: the one whose usual time is closest to now. */
-    fun mealJustEaten(nowMinute: Int, config: MovementConfig): Meal =
-        Meal.entries.minByOrNull { kotlin.math.abs(config.usualMinute(it) - nowMinute) } ?: Meal.LUNCH
+    /** A second tap this soon after a meal's logged time corrects that meal; later than this it is a new meal. */
+    const val SAME_MEAL_MINUTES = 60
+
+    /**
+     * Which meal "I've just eaten" refers to: the one whose usual time is closest to now. When that
+     * meal was already logged today more than [SAME_MEAL_MINUTES] ago ([loggedToday] is meal ->
+     * minute-of-day), this is a new meal and takes the next slot that is still free, so a second meal
+     * never overwrites the first. With no free later slot the closest one is kept.
+     */
+    fun mealJustEaten(nowMinute: Int, config: MovementConfig, loggedToday: Map<Meal, Int> = emptyMap()): Meal {
+        val nearest = Meal.entries.minByOrNull { kotlin.math.abs(config.usualMinute(it) - nowMinute) } ?: Meal.LUNCH
+        val logged = loggedToday[nearest] ?: return nearest
+        if (nowMinute - logged < SAME_MEAL_MINUTES) return nearest
+        return Meal.entries.firstOrNull { it.ordinal > nearest.ordinal && it !in loggedToday } ?: nearest
+    }
 
     /** Meals with at least one tagged burst among [entries] (already filtered to one day). */
     fun mealsCovered(entries: List<MoveEntry>): Set<Meal> = entries.mapNotNull { it.meal }.toSet()

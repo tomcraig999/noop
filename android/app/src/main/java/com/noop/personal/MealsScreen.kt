@@ -115,14 +115,15 @@ private fun LogMealCard(
     onRemove: (MealEvent) -> Unit,
 ) {
     val nowMinute = LocalTime.now().toSecondOfDay() / 60
-    var meal by remember { mutableStateOf(MovementLogic.mealJustEaten(nowMinute, config)) }
+    val logged = todayMeals.associate { it.meal to MealInsights.minuteOfDay(it.at, zone) }
+    var meal by remember { mutableStateOf(MovementLogic.mealJustEaten(nowMinute, config, logged)) }
     var minuteOverride by remember { mutableStateOf<Int?>(null) }
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             PersonalCardLabel("Log a meal")
             NoopButton(text = "I've just eaten", fullWidth = true) {
                 val now = LocalTime.now().toSecondOfDay() / 60
-                onSave(MovementLogic.mealJustEaten(now, config), now)
+                onSave(MovementLogic.mealJustEaten(now, config, logged), now)
             }
             Text(
                 "One tap is enough. To add a meal from earlier, pick it and step the time back.",

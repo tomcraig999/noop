@@ -78,8 +78,12 @@ object MealInsights {
     const val MIN_AFTER_READINGS = 45
     /** Fewest meals (or nights) on each side before an average is shown against the other. */
     const val MIN_GROUP = 5
-    /** A meal before this hour is not treated as the day's last. */
-    const val LAST_MEAL_EARLIEST_HOUR = 15
+    /**
+     * A meal before this minute of the day is not treated as the day's last unless it was logged as
+     * dinner. 14:00 sits between the default lunch and dinner times, so it is also where a one-tap
+     * meal stops being called lunch.
+     */
+    const val LAST_MEAL_EARLIEST_MINUTE = 14 * 60
     const val DEFAULT_GAP_MINUTES = 180
     /** Reps carry no duration, so a burst of them is taken to last this long. */
     private const val REPS_SECONDS = 180L
@@ -127,10 +131,17 @@ object MealInsights {
         return MealComparison(moved.size, moved.takeIf { it.isNotEmpty() }?.average(), still.size, still.takeIf { it.isNotEmpty() }?.average())
     }
 
-    /** The latest meal logged on [day], provided it was eaten from mid-afternoon on. */
+    fun minuteOfDay(at: Long, zone: ZoneId = ZoneId.systemDefault()): Int =
+        Instant.ofEpochSecond(at).atZone(zone).toLocalTime().toSecondOfDay() / 60
+
+    /**
+     * The latest meal logged on [day], provided it was logged as dinner or eaten from
+     * [LAST_MEAL_EARLIEST_MINUTE] on. A day with only a breakfast and a lunch has no last meal here:
+     * the wearer may simply not have logged the final one, and guessing would file a lunch as it.
+     */
     fun lastMeal(events: List<MealEvent>, day: String, zone: ZoneId = ZoneId.systemDefault()): MealEvent? =
         events.filter { dayKey(it.at, zone) == day }
-            .filter { Instant.ofEpochSecond(it.at).atZone(zone).hour >= LAST_MEAL_EARLIEST_HOUR }
+            .filter { it.meal == Meal.DINNER || minuteOfDay(it.at, zone) >= LAST_MEAL_EARLIEST_MINUTE }
             .maxByOrNull { it.at }
 
     /**
@@ -264,6 +275,19 @@ object MealCodec {
             out
         } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    /**
+     * The log with every lunch eaten from [MealInsights.LAST_MEAL_EARLIEST_MINUTE] on renamed dinner,
+     * on days that have no dinner. Before build 19 the slots were fixed at 13:00 and 19:30, so a last
+     * meal at 15:00 was filed as lunch. Times are untouched; only the name changes.
+     */
+    fun relabelLateLunches(events: List<MealEvent>, zone: ZoneId = ZoneId.systemDefault()): List<MealEvent> {
+        val daysWithDinner = events.filter { it.meal == Meal.DINNER }.map { MealInsights.dayKey(it.at, zone) }.toSet()
+        return events.map { e ->
+            val late = e.meal == Meal.LUNCH && MealInsights.minuteOfDay(e.at, zone) >= MealInsights.LAST_MEAL_EARLIEST_MINUTE
+            if (late && MealInsights.dayKey(e.at, zone) !in daysWithDinner) e.copy(meal = Meal.DINNER) else e
         }
     }
 

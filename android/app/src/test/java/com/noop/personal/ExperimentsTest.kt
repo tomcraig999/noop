@@ -188,6 +188,27 @@ class ExperimentsTest {
     }
 
     @Test
+    fun aWeekFromBeforeLoggingBeganIsNotComparedAgainst() {
+        // First tick and first burst both fall on the Friday of the week before: that week was not
+        // logged from its start, so it is not held up as "14% taken" or "1 of 21 meals".
+        val sunday = LocalDate.of(2026, 11, 15)
+        val log = (listOf(6) + (9..15)).associate { d -> day(d) to mapOf("mg" to 1L, "zn" to 1L) }
+        val moves = listOf(
+            MoveEntry("a", "walk", "Walk", MoveUnit.MINUTES, 10, at(6, 20), Meal.DINNER),
+            MoveEntry("b", "walk", "Walk", MoveUnit.MINUTES, 10, at(10, 20), Meal.DINNER),
+        )
+        val s = PersonalWeek.build(emptyList(), BpTarget(130, 85), stack, log, moves, emptyList(), sunday, use24Hour = true, zone = zone)
+        assertEquals(listOf("Supplements", "Movement after meals"), s.map { it.title })
+        assertTrue(s.none { section -> section.lines.any { it.startsWith("Week before") } })
+        // Logging that began on or before that week's Monday is compared as before.
+        val early = log + (day(2) to mapOf("zn" to 1L))
+        val movesEarly = moves + MoveEntry("c", "walk", "Walk", MoveUnit.MINUTES, 10, at(2, 20), Meal.DINNER)
+        val t = PersonalWeek.build(emptyList(), BpTarget(130, 85), stack, early, movesEarly, emptyList(), sunday, use24Hour = true, zone = zone)
+        assertTrue(t[0].lines.any { it.startsWith("Week before: ") })
+        assertTrue(t[1].lines.contains("Week before: 2 of 21 meals."))
+    }
+
+    @Test
     fun theCoachIsOnlyGivenMealFiguresTheScreenWouldShow() {
         val thin = MealComparison(2, 6.0, 9, 11.0)
         assertTrue(PersonalCoachContext.mealLines(thin, null).isEmpty())

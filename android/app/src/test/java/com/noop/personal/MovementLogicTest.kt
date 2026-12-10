@@ -49,21 +49,36 @@ class MovementLogicTest {
     fun aBurstIsTaggedToTheLatestMealWithinTheWindow() {
         val times = MovementLogic.mealTimes(MovementConfig(), emptyMap())
         assertEquals(Meal.LUNCH, MovementLogic.guessMeal(13 * 60 + 25, times))
-        assertEquals(Meal.BREAKFAST, MovementLogic.guessMeal(8 * 60 + 5, times))
+        assertEquals(Meal.BREAKFAST, MovementLogic.guessMeal(8 * 60 + 45, times))
         assertNull("before any meal", MovementLogic.guessMeal(6 * 60, times))
-        assertNull("too long after lunch, before dinner", MovementLogic.guessMeal(17 * 60, times))
-        assertEquals(Meal.DINNER, MovementLogic.guessMeal(20 * 60, times))
+        assertEquals("the usual last meal is mid-afternoon", Meal.DINNER, MovementLogic.guessMeal(17 * 60, times))
+        assertNull("too long after the last meal", MovementLogic.guessMeal(20 * 60, times))
+    }
+
+    @Test
+    fun aSecondMealNeverOverwritesTheFirst() {
+        val config = MovementConfig(mealMinutes = mapOf(Meal.BREAKFAST to 8 * 60, Meal.LUNCH to 13 * 60, Meal.DINNER to 19 * 60 + 30))
+        // With the old fixed times a 15:07 meal is nearest lunch. Lunch was eaten at 12:35, so this is
+        // a new meal and takes the dinner slot instead of replacing lunch.
+        assertEquals(Meal.DINNER, MovementLogic.mealJustEaten(15 * 60 + 7, config, mapOf(Meal.LUNCH to 12 * 60 + 35)))
+        // A second tap a few minutes later corrects the same meal.
+        assertEquals(Meal.LUNCH, MovementLogic.mealJustEaten(12 * 60 + 50, config, mapOf(Meal.LUNCH to 12 * 60 + 35)))
+        // Nothing logged yet: the nearest slot, as before.
+        assertEquals(Meal.LUNCH, MovementLogic.mealJustEaten(15 * 60 + 7, config))
+        // No later slot left: the nearest one is kept and not pushed backwards.
+        assertEquals(Meal.DINNER, MovementLogic.mealJustEaten(21 * 60, config, mapOf(Meal.DINNER to 18 * 60)))
     }
 
     @Test
     fun justEatenMovesThatMealForTodayOnly() {
         val config = MovementConfig()
-        assertEquals(Meal.LUNCH, MovementLogic.mealJustEaten(14 * 60 + 10, config))
+        assertEquals(Meal.LUNCH, MovementLogic.mealJustEaten(13 * 60 + 45, config))
         assertEquals(Meal.BREAKFAST, MovementLogic.mealJustEaten(9 * 60, config))
+        assertEquals("a mid-afternoon meal is dinner, not a late lunch", Meal.DINNER, MovementLogic.mealJustEaten(15 * 60 + 7, config))
         assertEquals(Meal.DINNER, MovementLogic.mealJustEaten(21 * 60, config))
         val times = MovementLogic.mealTimes(config, mapOf(Meal.LUNCH to 14 * 60 + 10))
         assertEquals(14 * 60 + 10, times[Meal.LUNCH])
-        assertEquals(8 * 60, times[Meal.BREAKFAST])
+        assertEquals(8 * 60 + 30, times[Meal.BREAKFAST])
         // A late lunch still gets its burst tagged to lunch.
         assertEquals(Meal.LUNCH, MovementLogic.guessMeal(14 * 60 + 30, times))
     }

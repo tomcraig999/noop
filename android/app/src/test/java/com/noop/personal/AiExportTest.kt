@@ -103,6 +103,30 @@ class AiExportTest {
     }
 
     @Test
+    fun aSaunaAnswerIsOnlyTheAppsWhereALoggedSessionStandsBehindIt() {
+        val sauna = RecoveryKind.SAUNA.journalQuestion
+        val session = RecoverySession(RecoveryKind.SAUNA, at(18, 17), at(18, 17) + 900L)
+        val base = input().copy(
+            automaticQuestions = PersonalJournal.automaticQuestions(emptyList()),
+            heatQuestions = RecoveryKind.entries.map { it.journalQuestion }.toSet(),
+            heatAnswersFromSessions = PersonalJournal.heatAnswers(listOf(session), zone),
+        )
+        assertEquals(setOf("2026-11-19|$sauna"), base.heatAnswersFromSessions)
+        assertTrue(AiExportBuilder.writtenByApp("2026-11-19", sauna, base))
+        assertFalse("answered by hand on a day with no logged session", AiExportBuilder.writtenByApp("2026-11-12", sauna, base))
+        assertTrue(AiExportBuilder.writtenByApp("2026-11-12", "Did you move after meals?", base))
+        assertFalse(AiExportBuilder.writtenByApp("2026-11-12", "Did you drink any alcohol?", base))
+    }
+
+    @Test
+    fun theLastMealOfEachDayIsMarked() {
+        val meals = listOf(MealEvent(at(18, 8), Meal.BREAKFAST), MealEvent(at(18, 13), Meal.LUNCH), MealEvent(at(18, 15), Meal.DINNER), MealEvent(at(19, 13), Meal.LUNCH))
+        val out = AiExportBuilder.json(input().copy(meals = meals)).getJSONArray("meals")
+        val flags = (0 until out.length()).map { out.getJSONObject(it).optBoolean("last_of_day", false) }
+        assertEquals(listOf(false, false, true, false), flags)
+    }
+
+    @Test
     fun answersTheAppWroteDoNotCountAsTheJournalBeingFilledIn() {
         val auto = PersonalJournal.automaticQuestions(listOf("Did you take Zinc?"))
         assertTrue(auto.containsAll(listOf("Did you take Zinc?", "Did you move after meals?", "Did you use a sauna?", "Did you use a steam room?", "Did you take a hot bath?")))

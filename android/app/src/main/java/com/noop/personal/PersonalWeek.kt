@@ -89,7 +89,10 @@ object PersonalWeek {
         }
         adherence(thisWeek)?.let { pct ->
             val lines = ArrayList<String>()
-            adherence(lastWeek)?.let { lines.add("Week before: $it%") }
+            // A week from before the checklist was first used has nothing to compare against: every
+            // item would count as missed, when in truth nothing was being recorded.
+            val firstTicked = takenLog.filterValues { it.isNotEmpty() }.keys.minOrNull()
+            if (firstTicked != null && firstTicked <= lastWeek.first()) adherence(lastWeek)?.let { lines.add("Week before: $it%") }
             val missed = stack.supplements
                 .map { s -> s to thisWeek.count { day -> s in due(day) && takenLog[day]?.containsKey(s.id) != true } }
                 .filter { it.second > 0 }
@@ -111,8 +114,12 @@ object PersonalWeek {
             val now = covered(movesNow, thisWeek)
             val lines = arrayListOf(
                 "${count(movesNow.size, "burst")} logged on ${count(movesNow.map { MovementLogic.dayKey(it.at, zone) }.distinct().size, "day")}.",
-                "Week before: ${covered(movesThen, lastWeek)} of ${lastWeek.size * MovementLogic.DAILY_TARGET} meals.",
             )
+            // Same rule as supplements: no comparison with a week that began before logging did.
+            val firstMove = moves.minOfOrNull { MovementLogic.dayKey(it.at, zone) }
+            if (firstMove != null && firstMove <= lastWeek.first()) {
+                lines.add("Week before: ${covered(movesThen, lastWeek)} of ${lastWeek.size * MovementLogic.DAILY_TARGET} meals.")
+            }
             out.add(WeekSection("Movement after meals", "$now of ${thisWeek.size * MovementLogic.DAILY_TARGET} meals", lines))
         }
 

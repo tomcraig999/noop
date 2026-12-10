@@ -49,6 +49,17 @@ class MovementStore(private val prefs: SharedPreferences) {
     /** Every meal the wearer has logged, kept for [MovementCodec.LOG_RETENTION_DAYS] days. */
     fun meals(): List<MealEvent> = MealCodec.decode(prefs.getString(KEY_MEALS, null))
 
+    /**
+     * One-time repair of the meal log written before build 19, when an afternoon meal took the Lunch
+     * slot: see [MealCodec.relabelLateLunches]. Runs once, then never again, so a lunch the wearer
+     * later logs late on purpose keeps its name.
+     */
+    fun repairMealLabels() {
+        if (prefs.getBoolean(KEY_MEALS_RELABELLED, false)) return
+        val fixed = MealCodec.relabelLateLunches(meals())
+        prefs.edit().putString(KEY_MEALS, MealCodec.encode(fixed, LocalDate.now())).putBoolean(KEY_MEALS_RELABELLED, true).commit()
+    }
+
     /** Adds a meal, replacing an earlier entry for the same meal on the same day. */
     fun saveMeal(event: MealEvent) {
         prefs.edit().putString(KEY_MEALS, MealCodec.encode(MealCodec.upsert(meals(), event), LocalDate.now())).commit()
@@ -104,6 +115,7 @@ class MovementStore(private val prefs: SharedPreferences) {
         private const val KEY_LOG = "log"
         private const val KEY_OVERRIDES = "mealOverrides"
         private const val KEY_MEALS = "mealLog"
+        private const val KEY_MEALS_RELABELLED = "mealLogRelabelled19"
         private const val KEY_RECOVERY = "recoveryLog"
         private const val KEY_GUARD_LEFT = "guardLeftAlone"
         private const val KEY_SESSION = "session"
@@ -111,6 +123,7 @@ class MovementStore(private val prefs: SharedPreferences) {
 
         fun get(context: Context): MovementStore =
             MovementStore(context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE))
+                .also { store -> runCatching { store.repairMealLabels() } }
     }
 }
 
@@ -152,7 +165,7 @@ object MovementActions {
     /** Record that the wearer has just eaten: moves that meal's time to now for today. Returns the meal. */
     fun justEaten(store: MovementStore, now: LocalTime = LocalTime.now()): Meal {
         val minute = now.toSecondOfDay() / 60
-        val meal = MovementLogic.mealJustEaten(minute, store.config())
+        val meal = MovementLogic.mealJustEaten(minute, store.config(), store.overrides())
         store.setOverride(meal, minute)
         return meal
     }

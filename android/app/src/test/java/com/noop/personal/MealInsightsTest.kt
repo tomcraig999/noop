@@ -107,6 +107,38 @@ class MealInsightsTest {
     }
 
     @Test
+    fun anEarlyLastMealStillCounts() {
+        val events = listOf(
+            MealEvent(at(5, 8, 20), Meal.BREAKFAST),
+            MealEvent(at(5, 12, 35), Meal.LUNCH),
+            MealEvent(at(5, 14, 40), Meal.LUNCH), // eaten from 14:00 on, whatever it was called
+            MealEvent(at(6, 13, 30), Meal.DINNER), // logged as dinner, however early
+            MealEvent(at(7, 13, 59), Meal.LUNCH),
+        )
+        assertEquals(at(5, 14, 40), MealInsights.lastMeal(events, "2026-11-05", zone)!!.at)
+        assertEquals(at(6, 13, 30), MealInsights.lastMeal(events, "2026-11-06", zone)!!.at)
+        assertNull(MealInsights.lastMeal(events, "2026-11-07", zone))
+    }
+
+    @Test
+    fun lateLunchesBecomeDinnerOnlyWhereTheDayHasNone() {
+        val events = listOf(
+            MealEvent(at(7, 9, 12), Meal.BREAKFAST),
+            MealEvent(at(7, 15, 12), Meal.LUNCH),
+            MealEvent(at(6, 13, 45), Meal.LUNCH),
+            MealEvent(at(6, 16), Meal.DINNER),
+            MealEvent(at(8, 14, 30), Meal.LUNCH),
+            MealEvent(at(8, 18), Meal.DINNER),
+        )
+        val fixed = MealCodec.relabelLateLunches(events, zone)
+        assertEquals(events.map { it.at }, fixed.map { it.at })
+        assertEquals(Meal.DINNER, fixed.first { it.at == at(7, 15, 12) }.meal)
+        assertEquals(Meal.LUNCH, fixed.first { it.at == at(6, 13, 45) }.meal)
+        assertEquals("a day that already has a dinner keeps its late lunch", Meal.LUNCH, fixed.first { it.at == at(8, 14, 30) }.meal)
+        assertEquals(fixed, MealCodec.relabelLateLunches(fixed, zone))
+    }
+
+    @Test
     fun aMealIsReadAgainstTheNightStoredUnderTheFollowingDay() {
         val events = listOf(MealEvent(at(3, 19, 30), Meal.DINNER))
         val night = NightMetric(hrv = 58.0, restingHr = 52.0, sleepMinutes = 440.0, efficiency = 91.0)
