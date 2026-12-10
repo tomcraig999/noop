@@ -634,6 +634,32 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
             )
         }
 
+        // Load: the day's heart-rate work before Effort's logarithm, against the wearer's usual day.
+        val loadContext = androidx.compose.ui.platform.LocalContext.current
+        val load = remember(recentDays, todayKey) {
+            val denominator = com.noop.analytics.StrainScorer.logMapDenominator(
+                com.noop.ui.NoopPrefs.effortMethod(loadContext), com.noop.ui.ProfileStore.from(loadContext).sex,
+            )
+            LoadMath.view(recentDays.map { it.day to it.strain }, todayKey, denominator)
+        }
+        if (load != null) {
+            NoopCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    PersonalCardLabel("Load")
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(LoadMath.headline(load), style = NoopType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                        Sparkline(load.recent, description = "Load over the last two weeks")
+                    }
+                    Text(LoadMath.detail(load), style = NoopType.subhead, color = Palette.textSecondary)
+                    Text(
+                        "Load doubles when the work doubles. Effort is the same work on a compressed scale, so it moves much less from day to day.",
+                        style = NoopType.caption,
+                        color = Palette.textTertiary,
+                    )
+                }
+            }
+        }
+
         // After-meal movement, until all three meals are covered and it joins the ticked line above.
         if (!(myDayDone && movementDone)) {
             NoopCard {

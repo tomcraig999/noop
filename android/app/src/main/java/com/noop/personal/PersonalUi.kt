@@ -35,7 +35,7 @@ import com.noop.ui.Palette
  * change between personal builds, so this is the only way to tell on the phone which one is installed.
  * Raise it by one for every build handed over.
  */
-const val PERSONAL_BUILD = 19
+const val PERSONAL_BUILD = 20
 
 /** A selectable pill used for small either/or choices (slot, unit, meal, sport, preset). */
 @Composable
@@ -143,4 +143,15 @@ fun HeroSummary(content: @Composable () -> Unit) {
         androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 12.dp))
         androidx.compose.runtime.CompositionLocalProvider(LocalPersonalFlatCard provides true) { content() }
     }
+}
+
+/** The line under a journal comparison that names the other answers falling on the same days. */
+@Composable
+fun OverlapNoteLine(text: String) {
+    Text(
+        text,
+        style = NoopType.footnote,
+        color = Palette.textSecondary,
+        modifier = Modifier.padding(horizontal = 12.dp),
+    )
 }

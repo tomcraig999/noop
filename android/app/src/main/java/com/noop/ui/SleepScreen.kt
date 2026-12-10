@@ -643,10 +643,13 @@ fun SleepScreen(
                 )
             }
         }
-        if (dismissedSleeps.isNotEmpty()) {
+        // Fork-only: a deleted window is listed for a few days, then drops off the screen by itself. It
+        // stays deleted; upstream lists every one until each is hidden by hand.
+        val listedDeletedSleeps = com.noop.personal.SleepStartCheck.listedDeleted(dismissedSleeps, System.currentTimeMillis() / 1000L)
+        if (listedDeletedSleeps.isNotEmpty()) {
             item {
                 DeletedSleepWindowsCard(
-                    windows = dismissedSleeps,
+                    windows = listedDeletedSleeps,
                     recomputing = recomputingSleep,
                     onHide = { marker ->
                         scope.launch {
@@ -798,20 +801,9 @@ fun SleepScreen(
                             emptyList()
                         }
                     }
-                    Hero(
-                display = display,
-                activeIsOura = activeIsOura,
-                nightHr = nightHr,
-                // #2199: never the SleepModel's label here — that model resolves to the NEWEST night, not
-                // the browsed one. See navHeaderClockLabel, where the rule and its tests live.
-                clock = navHeaderClockLabel(night?.clockLabel, navDays, nightOffset, is24h),
-                nightOffset = nightOffset,
-                lastIndex = max(navDays.lastIndex, 0),
-                nightLabel = nightLabel,
-                onNavigate = { nightOffset = it },
-                session = night?.session,
-                heroGroup = night?.heroGroup.orEmpty(),
-                onUpdateTimes = { s, start, end ->
+                    // Fork-only: the hero's time edit, named so the early-start card below can apply the same
+                    // edit through the same code. The body is upstream's, unchanged.
+                    val personalApplySleepTimes: (SleepSession, Long, Long) -> Unit = { s, start, end ->
                     // #940 belt-and-braces: never apply (optimistically OR durably) a future-ending
                     // or inverted window, whatever the pickers produced. The editor's own guards
                     // (cross-midnight auto-correct + the disjoint confirm) should make this
@@ -857,7 +849,21 @@ fun SleepScreen(
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
-                },
+                }
+                    Hero(
+                display = display,
+                activeIsOura = activeIsOura,
+                nightHr = nightHr,
+                // #2199: never the SleepModel's label here — that model resolves to the NEWEST night, not
+                // the browsed one. See navHeaderClockLabel, where the rule and its tests live.
+                clock = navHeaderClockLabel(night?.clockLabel, navDays, nightOffset, is24h),
+                nightOffset = nightOffset,
+                lastIndex = max(navDays.lastIndex, 0),
+                nightLabel = nightLabel,
+                onNavigate = { nightOffset = it },
+                session = night?.session,
+                heroGroup = night?.heroGroup.orEmpty(),
+                onUpdateTimes = personalApplySleepTimes,
                 onDeleteSession = { s ->
                     // Delete = the edit path minus the re-insert: drop this session from `sleeps`
                     // so every metric recomputes immediately as if the night were never recorded,
@@ -905,6 +911,15 @@ fun SleepScreen(
                 windowOnsetTs = night?.heroOnsetTs,
                 windowWakeTs = night?.heroWakeTs,
             )
+                    // Fork-only: asks about a night recorded as starting well before the usual bedtime.
+                    com.noop.personal.SleepStartCard(
+                        session = night?.session,
+                        onsetTs = night?.heroOnsetTs,
+                        wakeTs = night?.heroWakeTs,
+                        group = night?.heroGroup.orEmpty(),
+                        allSleeps = sleeps,
+                        onTrim = personalApplySleepTimes,
+                    )
                     }
                     }
                 }

@@ -57,7 +57,50 @@ class AiExportTest {
         assertEquals("2026-11-19T08:00", bp.getString("at"))
         assertEquals("Dinner", data.getJSONArray("meals").getJSONObject(0).getString("meal"))
         assertEquals("minutes", data.getJSONArray("movement").getJSONObject(0).getString("unit"))
-        assertEquals("2026-11-20", data.getJSONArray("journal").getJSONObject(0).getString("filed_under_day"))
+        val zincAnswers = data.getJSONArray("journal").getJSONObject(0)
+        assertEquals("Did you take Zinc?", zincAnswers.getString("question"))
+        assertEquals("2026-11-20", zincAnswers.getJSONArray("yes_days").getString(0))
+        assertEquals(0, zincAnswers.getJSONArray("no_days").length())
+    }
+
+    @Test
+    fun theJournalIsGroupedByQuestionAndSaysWhoWroteEachAnswer() {
+        val sauna = RecoveryKind.SAUNA.journalQuestion
+        fun entry(day: Int, q: String, yes: Boolean, n: Double? = null) =
+            JournalEntry(deviceId = "j", day = "2026-11-%02d".format(day), question = q, answeredYes = yes, numericValue = n)
+        val journal = listOf(
+            entry(10, sauna, true), entry(11, sauna, false), entry(19, sauna, true, 15.0),
+            entry(10, "Did you drink any alcohol?", false), entry(11, "Did you drink any alcohol?", true),
+            entry(12, "Did you move after meals?", true, 2.0),
+        )
+        val out = AiExportBuilder.json(
+            input().copy(
+                journal = journal,
+                automaticQuestions = setOf("Did you move after meals?"),
+                mixedQuestions = setOf(sauna),
+                appWrittenAnswers = setOf("2026-11-19|$sauna"),
+            ),
+        ).getJSONArray("journal")
+        assertEquals(3, out.length())
+        val byQuestion = (0 until out.length()).associate { out.getJSONObject(it).let { o -> o.getString("question") to o } }
+        val alcohol = byQuestion.getValue("Did you drink any alcohol?")
+        assertEquals("[\"2026-11-11\"]", alcohol.getJSONArray("yes_days").toString())
+        assertEquals("[\"2026-11-10\"]", alcohol.getJSONArray("no_days").toString())
+        assertEquals(false, alcohol.get("written_by_app"))
+        val moved = byQuestion.getValue("Did you move after meals?")
+        assertEquals(true, moved.get("written_by_app"))
+        assertEquals(2.0, moved.getJSONObject("numbers").getDouble("2026-11-12"), 1e-9)
+        val heat = byQuestion.getValue(sauna)
+        assertEquals("some", heat.get("written_by_app"))
+        assertEquals("[\"2026-11-19\"]", heat.getJSONArray("app_written_days").toString())
+        assertEquals(2, heat.getJSONArray("yes_days").length())
+    }
+
+    @Test
+    fun loadIsWrittenBesideEffortOnlyWhenTheScaleIsKnown() {
+        assertFalse(AiExportBuilder.json(input()).getJSONArray("daily").getJSONObject(0).has("load"))
+        val day = AiExportBuilder.json(input().copy(loadDenominator = 7201.0)).getJSONArray("daily").getJSONObject(0)
+        assertEquals(Math.round(LoadMath.fromEffort(9.44, 7201.0)), day.getLong("load"))
     }
 
     @Test
@@ -108,10 +151,10 @@ class AiExportTest {
         val session = RecoverySession(RecoveryKind.SAUNA, at(18, 17), at(18, 17) + 900L)
         val base = input().copy(
             automaticQuestions = PersonalJournal.automaticQuestions(emptyList()),
-            heatQuestions = RecoveryKind.entries.map { it.journalQuestion }.toSet(),
-            heatAnswersFromSessions = PersonalJournal.heatAnswers(listOf(session), zone),
+            mixedQuestions = RecoveryKind.entries.map { it.journalQuestion }.toSet(),
+            appWrittenAnswers = PersonalJournal.heatAnswers(listOf(session), zone),
         )
-        assertEquals(setOf("2026-11-19|$sauna"), base.heatAnswersFromSessions)
+        assertEquals(setOf("2026-11-19|$sauna"), base.appWrittenAnswers)
         assertTrue(AiExportBuilder.writtenByApp("2026-11-19", sauna, base))
         assertFalse("answered by hand on a day with no logged session", AiExportBuilder.writtenByApp("2026-11-12", sauna, base))
         assertTrue(AiExportBuilder.writtenByApp("2026-11-12", "Did you move after meals?", base))

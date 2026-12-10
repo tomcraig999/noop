@@ -220,6 +220,8 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
     }
 
     androidx.compose.runtime.LaunchedEffect(journalSeq, dayOffset, currentDayKey) {
+        // Fork-only: write the answers the app can give itself before the form is read.
+        runCatching { com.noop.personal.PersonalJournalAuto.sync(ctx, vm.repo) }
         val imported = vm.repo.journal("my-whoop", "0000-01-01", "9999-12-31")
         val native = vm.repo.journal(JOURNAL_DEVICE_ID, "0000-01-01", "9999-12-31")
         val entries = mergeJournalEntries(imported, native)
@@ -509,6 +511,11 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
                 outcome = outcome,
                 onOutcome = { outcome = it },
                 ranked = ranked,
+                // Fork-only
+                overlapNotes = remember(behaviours, controls) {
+                    com.noop.personal.JournalOverlap.notes(behaviours, controls)
+                        .mapValues { com.noop.personal.JournalOverlap.text(it.value) }
+                },
             )
         }
         }
@@ -733,6 +740,8 @@ private fun BehaviourSection(
     outcome: Outcome,
     onOutcome: (Outcome) -> Unit,
     ranked: List<BehaviorEffect>,
+    // Fork-only: behaviour -> a line naming the other answers that fall on the same days.
+    overlapNotes: Map<String, String> = emptyMap(),
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         Row(
@@ -764,7 +773,13 @@ private fun BehaviourSection(
         } else {
             // Fade + rise the ranked cards in sequence (mirrors iOS .staggeredAppear(index:)).
             ranked.forEachIndexed { i, e ->
-                Box(modifier = Modifier.staggeredAppear(i)) { EffectCard(e, outcome) }
+                Box(modifier = Modifier.staggeredAppear(i)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Metrics.space4)) {
+                        EffectCard(e, outcome)
+                        // Fork-only
+                        overlapNotes[e.behavior]?.let { com.noop.personal.OverlapNoteLine(it) }
+                    }
+                }
             }
         }
     }

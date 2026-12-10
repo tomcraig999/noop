@@ -371,6 +371,9 @@ fun WorkoutsScreen(vm: AppViewModel) {
         )
     }
 
+    // Fork-only: the dialog that turns a workout, or part of one, into a sauna, steam room or hot bath.
+    com.noop.personal.HeatCutDialogHost(onSave = { row, replacing -> vm.saveManualWorkout(row, replacing) })
+
     dialog?.let { target ->
         ManualWorkoutDialog(
             editing = target.editing,
@@ -1977,6 +1980,13 @@ private fun RowActionsMenu(
                 tint = Palette.textTertiary, modifier = Modifier.size(18.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            // Fork-only: mark all or part of this workout as a heat session.
+            if (com.noop.personal.HeatCut.canCut(row)) {
+                DropdownMenuItem(
+                    text = { Text("Sauna or heat in this…", style = NoopType.body, color = Palette.textPrimary) },
+                    onClick = { open = false; com.noop.personal.HeatCutTarget.row = row },
+                )
+            }
             when (WorkoutEditing.classify(row.source)) {
                 WorkoutSource.DETECTED -> {
                     DropdownMenuItem(

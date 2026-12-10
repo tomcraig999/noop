@@ -45,12 +45,14 @@ data class ExportInput(
     /** Journal questions the app answers by itself. */
     val automaticQuestions: Set<String> = emptySet(),
     /**
-     * Heat-session questions (sauna, steam room, hot bath) are also answered by hand on days with no
-     * logged session, so for those the question alone does not say who wrote the answer. This holds
-     * "day|question" for each answer a logged session stands behind.
+     * Questions answered by hand on some days and by the app on others (a sauna with or without a
+     * logged session, late eating with or without a logged meal), so the question alone does not say
+     * who wrote an answer. [appWrittenAnswers] holds "day|question" for each one the app wrote.
      */
-    val heatQuestions: Set<String> = emptySet(),
-    val heatAnswersFromSessions: Set<String> = emptySet(),
+    val mixedQuestions: Set<String> = emptySet(),
+    val appWrittenAnswers: Set<String> = emptySet(),
+    /** The Effort log-map denominator in use, for the daily load figure. null leaves load out. */
+    val loadDenominator: Double? = null,
 )
 
 /**
@@ -70,9 +72,11 @@ object AiExportBuilder {
     val NOTES: List<String> = listOf(
         "All data is one person's, recorded by a WHOOP strap and scored on their phone by the NOOP app, plus what they logged by hand.",
         "recovery_pct, effort and the sleep figures are NOOP's own calculations. They are not WHOOP's scores and should not be compared with WHOOP's published averages.",
-        "effort is on a 0 to 100 scale, for a day and for a single workout alike.",
+        "effort is on a 0 to 100 scale, for a day and for a single workout alike. It is logarithmic: the first active minutes count for most of it, so days differ less in effort than in the work done.",
+        "load is the same heart-rate work before that logarithm: twice the work is twice the load. Use load, not effort, to compare how hard two days or two workouts were. A day whose effort was imported from WHOOP has only a rough load.",
         "sleep_efficiency_pct is the share of time in bed spent asleep, as a percentage.",
-        "In journal entries, written_by_app true means the app recorded the answer itself (a ticked supplement, a logged walk, a heat session logged as a workout); false means the person answered it by hand. A supplement not yet ticked today has no entry until the day is over.",
+        "The journal is grouped by question: yes_days and no_days list the days each answer is filed under. A day in neither list was not answered, which is not a no.",
+        "written_by_app true means the app recorded every answer to that question itself (a ticked supplement, a logged walk); false means the person answered by hand; \"some\" means both happened, and app_written_days lists the days the app wrote. A supplement not yet ticked today has no entry until the day is over.",
         "Meals are named by the slot they were logged in (Breakfast, Lunch, Dinner), not by what was eaten. last_of_day true marks the day's final meal: one logged as Dinner, or eaten from 14:00 on. A day with no such meal has no last_of_day entry, which means it was not logged, not that nothing was eaten.",
         "A night's figures (sleep, hrv_ms, resting_hr, recovery_pct) are filed under the day the night ended.",
         "A journal answer is filed under the day AFTER the thing it describes, which is the app's convention: something done on the 3rd appears under the 4th.",
@@ -81,11 +85,11 @@ object AiExportBuilder {
     )
 
     /**
-     * Whether the app wrote a journal answer. For a heat question that is only true where a logged
-     * session stands behind the answer; every other sauna answer was given by hand.
+     * Whether the app wrote a journal answer. For a question answered both ways that is only true
+     * where there is a record of the app writing it; every other answer was given by hand.
      */
     fun writtenByApp(day: String, question: String, input: ExportInput): Boolean =
-        if (question in input.heatQuestions) "$day|$question" in input.heatAnswersFromSessions
+        if (question in input.mixedQuestions) "$day|$question" in input.appWrittenAnswers
         else question in input.automaticQuestions
 
     fun json(input: ExportInput): JSONObject {
@@ -100,6 +104,7 @@ object AiExportBuilder {
             val o = JSONObject().put("day", d.day)
             d.recovery?.let { o.put("recovery_pct", round1(it)) }
             d.strain?.let { o.put("effort", round1(it)) }
+            input.loadDenominator?.let { den -> d.strain?.let { o.put("load", Math.round(LoadMath.fromEffort(it, den))) } }
             d.totalSleepMin?.let { o.put("sleep_min", Math.round(it)) }
             PersonalData.efficiencyPercent(d.efficiency)?.let { o.put("sleep_efficiency_pct", round1(it)) }
             sleepByDay[d.day]?.let { (start, end) -> o.put("sleep_start", iso(start, zone)).put("sleep_end", iso(end, zone)) }
@@ -125,6 +130,7 @@ object AiExportBuilder {
             w.avgHr?.let { o.put("avg_hr", it) }
             w.maxHr?.let { o.put("max_hr", it) }
             w.strain?.let { o.put("effort", round1(it)) }
+            input.loadDenominator?.let { den -> w.strain?.let { o.put("load", Math.round(LoadMath.fromEffort(it, den))) } }
             w.energyKcal?.let { o.put("kcal", Math.round(it)) }
             w.distanceM?.let { o.put("distance_m", Math.round(it)) }
             workouts.put(o)
@@ -165,11 +171,24 @@ object AiExportBuilder {
             meals.put(o)
         }
 
+        // One object per question, with the days it was answered yes and no, in place of one object
+        // per answer: the same information in about a fifth of the space, which matters to an agent
+        // reading the whole file.
         val journal = JSONArray()
-        for (j in input.journal.filter { it.day >= cutoffKey }.sortedWith(compareBy({ it.day }, { it.question }))) {
-            val o = JSONObject().put("filed_under_day", j.day).put("question", j.question).put("yes", j.answeredYes)
-                .put("written_by_app", writtenByApp(j.day, j.question, input))
-            j.numericValue?.let { o.put("number", it) }
+        for ((question, rows) in input.journal.filter { it.day >= cutoffKey }.groupBy { it.question }.toSortedMap()) {
+            val sorted = rows.sortedBy { it.day }
+            val o = JSONObject().put("question", question)
+            o.put("yes_days", JSONArray(sorted.filter { it.answeredYes }.map { it.day }))
+            o.put("no_days", JSONArray(sorted.filterNot { it.answeredYes }.map { it.day }))
+            val byApp = sorted.filter { writtenByApp(it.day, question, input) }.map { it.day }
+            when {
+                byApp.isEmpty() -> o.put("written_by_app", false)
+                byApp.size == sorted.size -> o.put("written_by_app", true)
+                else -> o.put("written_by_app", "some").put("app_written_days", JSONArray(byApp))
+            }
+            val numbers = JSONObject()
+            sorted.forEach { r -> r.numericValue?.let { numbers.put(r.day, it) } }
+            if (numbers.length() > 0) o.put("numbers", numbers)
             journal.put(o)
         }
 
@@ -205,7 +224,8 @@ object AiExportBuilder {
         }
         sb.append("## What is in the data\n\n")
         for (key in listOf("daily", "workouts", "blood_pressure", "movement", "meals", "journal")) {
-            sb.append("- `").append(key).append("`: ").append(data.getJSONArray(key).length()).append(" entries\n")
+            sb.append("- `").append(key).append("`: ").append(data.getJSONArray(key).length())
+                .append(if (key == "journal") " questions\n" else " entries\n")
         }
         sb.append("- `supplements`: a stack of ").append(input.stack.supplements.size).append(", with what was ticked each day\n\n")
         sb.append("## Data\n\n```json\n").append(data.toString(1)).append("\n```\n")
@@ -288,8 +308,17 @@ object AiExporter {
                 moves = movement.entries(), meals = movement.meals(), journal = journal, summaryLines = summary, zone = zone,
                 sleeps = PersonalData.sleepTimes(repo, deviceId, zone),
                 automaticQuestions = PersonalJournal.automaticQuestions(app),
-                heatQuestions = RecoveryKind.entries.map { it.journalQuestion }.toSet(),
-                heatAnswersFromSessions = PersonalJournal.heatAnswers(RecoveryActivities.sessions(workouts), zone),
+                // Questions answered by hand on some days and by the app on others. Each answer is
+                // marked as the app's only where there is a record that the app wrote it.
+                mixedQuestions = RecoveryKind.entries.map { it.journalQuestion }.toSet() +
+                    PersonalJournalAuto.LATE_EATING_QUESTION + PersonalJournalAuto.MAGNESIUM_QUESTION,
+                appWrittenAnswers = PersonalJournal.heatAnswers(RecoveryActivities.sessions(workouts), zone) +
+                    PersonalJournalAuto.lateEatingAnswers(app) +
+                    (PersonalJournalAuto.magnesiumFrom(app)?.let { from ->
+                        journal.filter { it.question == PersonalJournalAuto.MAGNESIUM_QUESTION && it.day >= from }
+                            .map { "${it.day}|${it.question}" }
+                    } ?: emptyList()),
+                loadDenominator = com.noop.analytics.StrainScorer.logMapDenominator(com.noop.ui.NoopPrefs.effortMethod(app), profile.sex),
             ),
         )
     }
@@ -362,8 +391,9 @@ object AiExporter {
  */
 object PersonalJournal {
     fun automaticQuestions(context: Context): Set<String> {
-        val stack = runCatching { MyDayStore.get(context).config().supplements.map { it.journalQuestion } }.getOrDefault(emptyList())
-        return automaticQuestions(stack)
+        val config = runCatching { MyDayStore.get(context).config() }.getOrNull()
+        return automaticQuestions(config?.supplements?.map { it.journalQuestion }.orEmpty()) +
+            (config?.let { PersonalJournalAuto.questions(it) } ?: emptySet())
     }
 
     fun automaticQuestions(supplementQuestions: List<String>): Set<String> =

@@ -108,5 +108,5 @@ object MyDayActions {
             .groupBy { it.journalQuestion }
             .map { (question, items) ->
                 JournalEntry(JOURNAL_DEVICE_ID, journalDay, question, items.any { it.id in taken })
-            }
+            } + listOfNotNull(PersonalJournalAuto.magnesiumAlias(config, taken, journalDay))
 }

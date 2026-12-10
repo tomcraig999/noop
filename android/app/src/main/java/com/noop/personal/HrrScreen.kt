@@ -239,6 +239,7 @@ private fun RouteCard(routes: List<RouteGroup>, zone: ZoneId) {
                 color = Palette.textSecondary,
             )
             Text(RouteBenchmark.verdict(c), style = NoopType.subhead, color = Palette.textSecondary)
+            RouteBenchmark.trend(group)?.let { Text(it, style = NoopType.subhead, color = Palette.textPrimary) }
             Text(
                 "Usual is the middle of your ${c.earlierRuns} runs before this one. Heat, hills, sleep and illness all move it; " +
                     "a rise that lasts several runs is the thing to notice. The trend line is ground covered per heartbeat.",

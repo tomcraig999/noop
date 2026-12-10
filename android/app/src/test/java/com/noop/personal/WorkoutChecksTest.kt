@@ -127,7 +127,9 @@ class WorkoutChecksTest {
         val corrected = MyDayActions.todayRows(stack, taken = emptySet(), journalDay = "2026-12-08", alreadyWritten = setOf("Did you take Vitamin D?"))
         assertEquals(listOf("Did you take Vitamin D?"), corrected.map { it.question })
         assertFalse(corrected.single().answeredYes)
-        assertEquals("a finished day still gets every answer", 2, MyDayActions.journalRows(stack, setOf("d3"), "2026-12-08").size)
+        // Two supplements, plus the journal's own magnesium question when the stack holds magnesium.
+        val finished = MyDayActions.journalRows(stack, setOf("d3"), "2026-12-08").map { it.question }.toSet()
+        assertEquals("a finished day still gets every answer", stack.supplements.map { it.journalQuestion }.toSet(), finished - PersonalJournalAuto.MAGNESIUM_QUESTION)
     }
 
     @Test

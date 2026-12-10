@@ -134,6 +134,35 @@ object RouteBenchmark {
         )
     }
 
+    /** How many of the latest runs are read together as "lately". */
+    const val RECENT_RUNS = 4
+    /** A change in heart rate smaller than this is not called a change. */
+    const val TREND_BPM = 4
+    /** Pace must be within this share for the two sets of runs to be called the same pace. */
+    const val SAME_PACE = 0.04
+
+    /**
+     * Whether the last [RECENT_RUNS] runs of a route, taken together, cost a different heart rate from
+     * the runs before them at the same pace. One run above usual is noise; four in a row is the thing
+     * the card tells the wearer to look for, so the card should be the one to find it. null when there
+     * are too few runs either side, the pace changed too, or the heart rate did not move.
+     */
+    fun trend(group: RouteGroup): String? {
+        val recent = group.runs.take(RECENT_RUNS)
+        val before = group.runs.drop(RECENT_RUNS).take(BASELINE_RUNS)
+        if (recent.size < RECENT_RUNS || before.size < MIN_RUNS) return null
+        val hrNow = MealInsights.median(recent.map { it.avgHr.toDouble() })
+        val hrThen = MealInsights.median(before.map { it.avgHr.toDouble() })
+        val paceNow = MealInsights.median(recent.map { it.minutes / it.distanceM })
+        val paceThen = MealInsights.median(before.map { it.minutes / it.distanceM })
+        if (paceThen <= 0.0 || kotlin.math.abs(paceNow - paceThen) / paceThen > SAME_PACE) return null
+        val diff = Math.round(hrNow - hrThen).toInt()
+        if (kotlin.math.abs(diff) < TREND_BPM) return null
+        val direction = if (diff > 0) "higher" else "lower"
+        val reading = if (diff > 0) "The same run is costing your heart more than it did." else "The same run is costing your heart less than it did."
+        return "Your last $RECENT_RUNS runs here averaged ${Math.round(hrNow)} bpm, ${kotlin.math.abs(diff)} $direction than the ${before.size} before them (${Math.round(hrThen)} bpm), at the same pace. $reading"
+    }
+
     /** One sentence on the latest run. A change under 2% either way is called level. */
     fun verdict(c: RouteComparison): String {
         val hr = Math.round(c.latest.avgHr - c.usualHr).toInt()

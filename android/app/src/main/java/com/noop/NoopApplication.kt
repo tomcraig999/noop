@@ -72,6 +72,8 @@ class NoopApplication : Application() {
         runCatching { com.noop.personal.RecoveryMask.set(com.noop.personal.MovementStore.get(this).recoveries()) }
         // Then the real record: heat sessions live in the workout table. Read it off the main thread.
         com.noop.personal.RecoveryActivities.loadAtStart(this, { repository }, { activeDeviceId })
+        // Fork-only: one-time removal of two journal questions the fork now answers or retires.
+        runCatching { com.noop.personal.PersonalJournalAuto.tidyCatalogOnce(this) }
         runCatching { com.noop.personal.JustEatenShortcut.publish(this) }
         // Fork-only: the connection-independent battery check (see PersonalBatteryWatch).
         com.noop.personal.PersonalBatteryWorker.ensureScheduled(this)
