@@ -11,6 +11,12 @@ data class VoiceSettings(
     /** A workout heart rate at or above this is called out; 0 turns the warning off. */
     val ceilingBpm: Int = 0,
     val zoneCue: ZoneCueMode = ZoneCueMode.VIBRATE,
+    /** The pace coach: speaks the running pace against [targetPaceSecPerKm] while the wearer runs. */
+    val paceCoach: Boolean = false,
+    val targetPaceSecPerKm: Int = 330,
+    /** A pace at or faster than this counts as running; slower is the walk there and back. */
+    val runPaceSecPerKm: Int = 360,
+    val paceEverySeconds: Int = 60,
 )
 
 /** How a heart-rate zone alert reaches the wearer. [key] is the stored value and must not change. */

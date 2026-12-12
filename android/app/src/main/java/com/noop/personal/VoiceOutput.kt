@@ -14,7 +14,6 @@ import com.noop.ui.AppViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -31,7 +30,18 @@ class VoiceStore(context: Context) {
         heartRateEveryMinutes = prefs.getInt("heartRateEveryMinutes", 10),
         ceilingBpm = prefs.getInt("ceilingBpm", 0),
         zoneCue = ZoneCueMode.fromKey(prefs.getString("zoneCue", null)),
+        paceCoach = prefs.getBoolean("paceCoach", false),
+        targetPaceSecPerKm = prefs.getInt("targetPaceSecPerKm", 330),
+        runPaceSecPerKm = prefs.getInt("runPaceSecPerKm", 360),
+        paceEverySeconds = prefs.getInt("paceEverySeconds", 60),
     )
+
+    /** The running part of each coached workout, newest first. */
+    fun runs(): List<PaceRun> = PaceRunCodec.decode(prefs.getString("paceRuns", null))
+
+    fun saveRun(run: PaceRun) {
+        prefs.edit().putString("paceRuns", PaceRunCodec.encode(PaceRunCodec.upsert(runs(), run))).apply()
+    }
 
     fun save(s: VoiceSettings) {
         prefs.edit()
@@ -41,6 +51,10 @@ class VoiceStore(context: Context) {
             .putInt("heartRateEveryMinutes", s.heartRateEveryMinutes)
             .putInt("ceilingBpm", s.ceilingBpm)
             .putString("zoneCue", s.zoneCue.key)
+            .putBoolean("paceCoach", s.paceCoach)
+            .putInt("targetPaceSecPerKm", s.targetPaceSecPerKm)
+            .putInt("runPaceSecPerKm", s.runPaceSecPerKm)
+            .putInt("paceEverySeconds", s.paceEverySeconds)
             .apply()
     }
 }
@@ -186,6 +200,7 @@ object VoiceOutput {
 /** The two places the app calls into the voice: a running workout, and a heart-rate zone alert. */
 object PersonalVoice {
     private const val TICK_MS = 2_000L
+    private const val SAVE_EVERY_SECONDS = 60L
 
     /**
      * Follows the workout in progress and speaks what [VoiceCoach] says is due. Started once by the
@@ -195,20 +210,37 @@ object PersonalVoice {
     fun attach(context: Context, scope: CoroutineScope, workout: StateFlow<AppViewModel.ActiveWorkout?>, bpm: StateFlow<Int?>) {
         val app = context.applicationContext
         scope.launch {
-            workout.map { it?.startMs }.distinctUntilChanged().collectLatest { startMs ->
-                if (startMs == null) return@collectLatest
+            // collect, not collectLatest: the loop below ends by itself when its workout does, and must
+            // not be cancelled first, because the pace coach's closing summary is spoken after it.
+            workout.map { it?.startMs }.distinctUntilChanged().collect { startMs ->
+                if (startMs == null) return@collect
                 // Settings are read once per workout; a change made mid-run applies from the next one.
-                val settings = VoiceStore(app).settings()
-                if (!settings.enabled) return@collectLatest
+                val store = VoiceStore(app)
+                // With the voice off nothing is spoken (say() checks), but the running part is still measured.
+                val settings = store.settings()
                 val coach = VoiceCoach(settings)
-                while (true) {
+                val pace = PaceCoach(settings, startMs)
+                var savedSeconds = 0L
+                while (workout.value?.startMs == startMs) {
                     val w = workout.value
-                    if (w != null && w.startMs == startMs && w.pausedAtMs == null) {
-                        val active = (System.currentTimeMillis() - w.startMs - w.pausedDurationMs) / 1000L
-                        val tick = VoiceTick(active.coerceAtLeast(0), w.distanceM, bpm.value?.takeIf { it >= 30 }, w.avgHr.takeIf { it > 0 }, w.gpsEnabled)
+                    if (w != null && w.pausedAtMs == null) {
+                        val active = ((System.currentTimeMillis() - w.startMs - w.pausedDurationMs) / 1000L).coerceAtLeast(0)
+                        val tick = VoiceTick(active, w.distanceM, bpm.value?.takeIf { it >= 30 }, w.avgHr.takeIf { it > 0 }, w.gpsEnabled)
                         runCatching { coach.tick(tick).forEach { VoiceOutput.say(app, it, settings) } }
+                        runCatching { pace.tick(active, w.distanceM, w.gpsEnabled).forEach { VoiceOutput.say(app, it, settings) } }
+                        // Kept up to date as the run goes, so a run is not lost if the app is closed mid-way.
+                        runCatching {
+                            pace.record()?.takeIf { it.runSeconds - savedSeconds >= SAVE_EVERY_SECONDS }?.let {
+                                store.saveRun(it)
+                                savedSeconds = it.runSeconds
+                            }
+                        }
                     }
                     delay(TICK_MS)
+                }
+                runCatching {
+                    pace.finish()?.let { VoiceOutput.say(app, it, settings) }
+                    pace.record()?.let { store.saveRun(it) }
                 }
             }
         }

@@ -26,6 +26,13 @@ private val HEART_RATE_INTERVALS = listOf(0, 5, 10, 15, 20, 30)
 private const val CEILING_MIN = 100
 private const val CEILING_MAX = 220
 private const val CEILING_STEP = 5
+private val PACE_INTERVALS = listOf(30, 60, 90, 120, 180)
+private const val GOAL_STEP = 5
+private const val GOAL_FASTEST = 3 * 60 + 30
+private const val GOAL_SLOWEST = 8 * 60
+private const val RUN_STEP = 15
+private const val RUN_FASTEST = 5 * 60
+private const val RUN_SLOWEST = 8 * 60
 
 /** Voice: spoken announcements during a workout, and a spoken form of the heart-rate zone alert. */
 @Composable
@@ -108,6 +115,41 @@ fun VoiceScreen() {
 
             NoopCard {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    PersonalCardLabel("Pace coach")
+                    SettingsToggleRow(
+                        title = "Coach my running pace",
+                        detail = "While you are running, says your pace and how far it is from your goal. Quiet when you are on pace. Needs a workout started with GPS.",
+                        checked = settings.paceCoach,
+                        onCheckedChange = { update(settings.copy(paceCoach = it)) },
+                    )
+                    StepperRow(
+                        label = "Goal pace",
+                        value = "${paceLabel(settings.targetPaceSecPerKm)} per km",
+                        onDown = { update(settings.copy(targetPaceSecPerKm = (settings.targetPaceSecPerKm - GOAL_STEP).coerceAtLeast(GOAL_FASTEST))) },
+                        onUp = { update(settings.copy(targetPaceSecPerKm = (settings.targetPaceSecPerKm + GOAL_STEP).coerceAtMost(GOAL_SLOWEST))) },
+                    )
+                    StepperRow(
+                        label = "Counts as running when faster than",
+                        value = "${paceLabel(settings.runPaceSecPerKm)} per km",
+                        onDown = { update(settings.copy(runPaceSecPerKm = (settings.runPaceSecPerKm - RUN_STEP).coerceAtLeast(RUN_FASTEST))) },
+                        onUp = { update(settings.copy(runPaceSecPerKm = (settings.runPaceSecPerKm + RUN_STEP).coerceAtMost(RUN_SLOWEST))) },
+                    )
+                    StepperRow(
+                        label = "Say my pace every",
+                        value = "${settings.paceEverySeconds} seconds",
+                        onDown = { update(settings.copy(paceEverySeconds = stepList(PACE_INTERVALS, settings.paceEverySeconds, -1, 60))) },
+                        onUp = { update(settings.copy(paceEverySeconds = stepList(PACE_INTERVALS, settings.paceEverySeconds, 1, 60))) },
+                    )
+                    Text(
+                        "The walk before and after a run is left out. Your running-only pace for each run is on the Cardio fitness screen, whether or not the coach is switched on.",
+                        style = NoopType.caption,
+                        color = Palette.textTertiary,
+                    )
+                }
+            }
+
+            NoopCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                     PersonalCardLabel("Heart-rate zone alert")
                     Text(
                         "The strap buzzes when you climb into the top zone, and when you drop back to zone 1 if that is switched on. " +
@@ -133,10 +175,13 @@ fun VoiceScreen() {
     }
 }
 
-private fun stepList(values: List<Int>, current: Int, delta: Int): Int {
-    val i = values.indexOf(current).takeIf { it >= 0 } ?: values.indexOf(10)
+private fun stepList(values: List<Int>, current: Int, delta: Int, fallback: Int = 10): Int {
+    val i = values.indexOf(current).takeIf { it >= 0 } ?: values.indexOf(fallback)
     return values[(i + delta).coerceIn(0, values.lastIndex)]
 }
+
+/** 330 seconds per kilometre as "5:30". */
+internal fun paceLabel(secPerKm: Int): String = "%d:%02d".format(secPerKm / 60, secPerKm % 60)
 
 /** Off, then 100 to 220 in fives. Stepping up from Off starts at 160, a usable first guess. */
 private fun stepCeiling(current: Int, delta: Int): Int = when {

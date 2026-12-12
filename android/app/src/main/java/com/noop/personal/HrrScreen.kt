@@ -81,6 +81,7 @@ fun HrrScreen(viewModel: AppViewModel) {
                 NoopCard { Text("Reading your workouts…", style = NoopType.subhead, color = Palette.textSecondary) }
             } else {
                 val cardio = d.rows.filter { it.cardio }
+                RunningPaceCard()
                 RouteCard(d.routes, zone)
                 LatestCard(cardio, zone)
                 if (d.rows.isNotEmpty()) HistoryCard(d.rows, zone)
@@ -239,6 +240,7 @@ private fun RouteCard(routes: List<RouteGroup>, zone: ZoneId) {
                 color = Palette.textSecondary,
             )
             Text(RouteBenchmark.verdict(c), style = NoopType.subhead, color = Palette.textSecondary)
+            Text("These figures cover the whole workout, including any walking. The Running pace card leaves the walking out.", style = NoopType.caption, color = Palette.textTertiary)
             RouteBenchmark.trend(group)?.let { Text(it, style = NoopType.subhead, color = Palette.textPrimary) }
             Text(
                 "Usual is the middle of your ${c.earlierRuns} runs before this one. Heat, hills, sleep and illness all move it; " +
@@ -246,6 +248,41 @@ private fun RouteCard(routes: List<RouteGroup>, zone: ZoneId) {
                 style = NoopType.caption,
                 color = Palette.textTertiary,
             )
+        }
+    }
+}
+
+
+/** The running part of recent GPS workouts: pace with the walk there and back left out. */
+@Composable
+fun RunningPaceCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val runs = remember { VoiceStore(context).runs().filter { it.paceSecPerKm != null } }
+    val day = remember { java.time.format.DateTimeFormatter.ofPattern("d MMM") }
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Running pace")
+            val latest = runs.firstOrNull()
+            if (latest == null) {
+                Text("No runs measured yet", style = NoopType.headline, color = Palette.textPrimary)
+                Text(
+                    "From your next workout started with GPS, the app separates the running from the walking and shows the running pace here.",
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
+            } else {
+                Text("${paceLabel(Math.round(latest.paceSecPerKm!!).toInt())} per km", style = NoopType.headline, color = Palette.textPrimary)
+                Text("Latest run, walking left out. Goal then: ${paceLabel(latest.targetSecPerKm)}.", style = NoopType.subhead, color = Palette.textSecondary)
+                for (r in runs.take(8)) {
+                    val date = java.time.Instant.ofEpochMilli(r.startMs).atZone(java.time.ZoneId.systemDefault()).format(day)
+                    val km = String.format(java.util.Locale.US, "%.1f km", r.runMetres / 1000.0)
+                    val best = r.bestKmSeconds?.let { ", best km ${paceLabel(it.toInt())}" } ?: ""
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(date, style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.weight(1f))
+                        Text("${paceLabel(Math.round(r.paceSecPerKm!!).toInt())} · $km in ${VoicePhrases.duration(r.runSeconds)}$best", style = NoopType.subhead, color = Palette.textPrimary)
+                    }
+                }
+            }
         }
     }
 }
