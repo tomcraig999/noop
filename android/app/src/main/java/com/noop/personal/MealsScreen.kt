@@ -93,6 +93,8 @@ fun MealsScreen(viewModel: AppViewModel) {
             } else {
                 AfterEatingCard(a, use24Hour, zone)
                 LastMealCard(a.nights, use24Hour, zone)
+                FastCard(a.fasts)
+                SickDays.note(a.sickNights)?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
             }
             Text(
                 "These are averages over the meals you logged. They describe your own days and cannot show cause: " +
@@ -320,3 +322,52 @@ private fun clock(at: Long, use24Hour: Boolean, zone: ZoneId): String =
 private val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 
 private fun dayLabel(at: Long, zone: ZoneId): String = Instant.ofEpochSecond(at).atZone(zone).format(DAY_FORMAT)
+
+
+/** The overnight fast, last meal to first meal, set against the night that followed it. */
+@Composable
+private fun FastCard(fasts: List<Fast>) {
+    val split = MoreExperiments.fastSplit(fasts)
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Overnight fast")
+            if (fasts.isEmpty()) {
+                Text("No fasts to read yet", style = NoopType.headline, color = Palette.textPrimary)
+                Text(
+                    "Log your last meal of the day and your first meal the next morning. The time between them is your fast.",
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
+                return@Column
+            }
+            val average = MealInsights.median(fasts.map { it.minutes.toDouble() })
+            Text("Usually ${MealInsights.gapText(Math.round(average).toInt())}", style = NoopType.headline, color = Palette.textPrimary)
+            Text(
+                "${fasts.size} ${if (fasts.size == 1) "fast" else "fasts"} logged. Latest: ${MealInsights.gapText(fasts.last().minutes)}.",
+                style = NoopType.subhead,
+                color = Palette.textSecondary,
+            )
+            if (split != null && split.ready) {
+                NightTable("Longer fast", "Shorter fast", split.rows)
+                Text(
+                    "Split at your usual ${MealInsights.gapText(split.medianMinutes)}: ${split.longer} longer, ${split.shorter} shorter.",
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
+            } else {
+                val have = split?.let { minOf(it.longer, it.shorter) } ?: 0
+                Text(
+                    "The comparison appears once ${MealInsights.MIN_GROUP} fasts on each side have a night after them. So far the thinner side has $have.",
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
+            }
+            Text(
+                "Each fast is read against the night after it ended, not the night during it. A lie-in makes breakfast late, " +
+                    "so the night inside a long fast is long for that reason alone.",
+                style = NoopType.caption,
+                color = Palette.textTertiary,
+            )
+        }
+    }
+}

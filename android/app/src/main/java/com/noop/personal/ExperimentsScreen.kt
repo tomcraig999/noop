@@ -35,6 +35,11 @@ private data class ExperimentData(
     val bp: List<BpNightRow>,
     val light: LightSplit?,
     val lightEvenings: Int,
+    val journal: List<JournalExperiment> = emptyList(),
+    val overlap: Map<String, List<OverlapNote>> = emptyMap(),
+    val late: LateNightSplit? = null,
+    val feel: FeelComparison? = null,
+    val sickNights: Int = 0,
 )
 
 /**
@@ -58,7 +63,19 @@ fun ExperimentsScreen(viewModel: AppViewModel) {
         }
         LightLog.flush()
         val levels = LightLog.means()
+        val answers = PersonalData.journalAnswers(viewModel.repo)
+        // Questions the supplement card already covers are not repeated as journal experiments.
+        val covered = myDay.config().supplements.map { it.journalQuestion }.toSet() +
+            PersonalJournalAuto.MAGNESIUM_QUESTION + "Did you move after meals?"
+        val times = PersonalData.sleepTimes(viewModel.repo, viewModel.activeStrapId, zone)
+        val usual = SleepStartCheck.usualBedtimeMinute(times.map { it.second to it.third }, zone)
+        val startMinutes = times.associate { it.first to SleepStartCheck.minuteOfDay(it.second, zone) }
         data = ExperimentData(
+            journal = MoreExperiments.journal(answers.yes, answers.no, nights.nightByDay, covered),
+            overlap = JournalOverlap.notes(answers.yes, answers.no),
+            late = usual?.let { MoreExperiments.lateNights(startMinutes, nights.nightByDay, it) },
+            feel = MoreExperiments.feel(FeelStore(context).ratings(), recentDays.associate { it.day to it.recovery }),
+            sickNights = nights.sickDays.size,
             supplements = Experiments.supplements(myDay.config(), myDay.log(), nights.nightByDay, LocalDate.now()),
             bp = Experiments.bloodPressure(readings, nights.nightByDay, zone),
             light = Experiments.light(levels, nights.sleepStartByDay, nights.nightByDay),
@@ -73,8 +90,12 @@ fun ExperimentsScreen(viewModel: AppViewModel) {
                 NoopCard { Text("Reading your history…", style = NoopType.subhead, color = Palette.textSecondary) }
             } else {
                 SupplementsCard(d.supplements)
+                JournalCard(d.journal, d.overlap)
+                LateNightsCard(d.late)
+                d.feel?.let { FeelRecoveryCard(it) }
                 BloodPressureCard(d.bp)
                 LightCard(d.light, d.lightEvenings)
+                SickDays.note(d.sickNights)?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
             }
             Text(
                 "Each table averages two groups of your own days. They can show that two things moved together, " +
@@ -211,6 +232,78 @@ internal fun NightTable(firstName: String, secondName: String, rows: List<NightS
                     )
                 }
             }
+        }
+    }
+}
+
+
+/** Every journal answer the wearer gives by hand, as nights after a yes against nights after a no. */
+@Composable
+private fun JournalCard(experiments: List<JournalExperiment>, overlap: Map<String, List<OverlapNote>>) {
+    val ready = experiments.filter { it.ready }
+    val waiting = experiments.size - ready.size
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Journal answers and the night")
+            if (experiments.isEmpty()) {
+                Text("No journal answers to read yet", style = NoopType.headline, color = Palette.textPrimary)
+                return@Column
+            }
+            if (ready.isEmpty()) {
+                Text("Not enough nights yet", style = NoopType.headline, color = Palette.textPrimary)
+            }
+            ready.take(MoreExperiments.MAX_JOURNAL).forEachIndexed { i, e ->
+                if (i > 0) HorizontalDivider(color = Palette.hairline)
+                Text(e.question, style = NoopType.headline, color = Palette.textPrimary)
+                Text(MoreExperiments.journalStatus(e), style = NoopType.subhead, color = Palette.textSecondary)
+                NightTable("Yes", "No", e.rows)
+                overlap[e.question]?.let { Text(JournalOverlap.text(it), style = NoopType.caption, color = Palette.textSecondary) }
+            }
+            val hidden = (ready.size - MoreExperiments.MAX_JOURNAL).coerceAtLeast(0)
+            val notes = listOfNotNull(
+                if (hidden > 0) "$hidden more with enough nights are not shown; the largest HRV differences come first." else null,
+                if (waiting > 0) "$waiting ${if (waiting == 1) "question needs" else "questions need"} ${MealInsights.MIN_GROUP} nights on each side." else null,
+            )
+            if (notes.isNotEmpty()) Text(notes.joinToString(" "), style = NoopType.caption, color = Palette.textTertiary)
+        }
+    }
+}
+
+@Composable
+private fun LateNightsCard(split: LateNightSplit?) {
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Late nights")
+            if (split == null) {
+                Text("Not enough nights yet", style = NoopType.headline, color = Palette.textPrimary)
+                Text("A usual bedtime is worked out once ${SleepStartCheck.MIN_USUAL_NIGHTS} nights are recorded.", style = NoopType.subhead, color = Palette.textSecondary)
+                return@Column
+            }
+            val from = "%02d:%02d".format(split.lateFromMinute / 60, split.lateFromMinute % 60)
+            Text("${split.late} late, ${split.usual} at your usual time", style = NoopType.headline, color = Palette.textPrimary)
+            Text(
+                "A late night is one that began after $from, ${MoreExperiments.LATE_AFTER_MINUTES} minutes past your usual bedtime.",
+                style = NoopType.subhead,
+                color = Palette.textSecondary,
+            )
+            if (split.ready) NightTable("Late", "Usual", split.rows)
+            else Text("The comparison needs ${MealInsights.MIN_GROUP} nights on each side.", style = NoopType.subhead, color = Palette.textSecondary)
+        }
+    }
+}
+
+@Composable
+private fun FeelRecoveryCard(c: FeelComparison) {
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("How you feel against Recovery")
+            Text(MoreExperiments.feelHeadline(c), style = NoopType.headline, color = Palette.textPrimary)
+            Text(MoreExperiments.feelDetail(c), style = NoopType.subhead, color = Palette.textSecondary)
+            Text(
+                "From the 1 to 5 rating on Today. It needs ${MoreExperiments.FEEL_MIN_MORNINGS} rated mornings before it says anything.",
+                style = NoopType.caption,
+                color = Palette.textTertiary,
+            )
         }
     }
 }

@@ -12,10 +12,25 @@ data class MealAnalysis(
     val responses: List<MealResponse>,
     val unscored: Int,
     val nights: List<MealNight>,
+    /** Overnight fasts, each joined to the night that followed it. */
+    val fasts: List<Fast> = emptyList(),
+    /** Nights left out because the wearer answered that they felt ill. */
+    val sickNights: Int = 0,
 )
 
 /** The night figures and sleep starts the fork's comparisons are built on, keyed by the day a night ended. */
-data class NightData(val nightByDay: Map<String, NightMetric>, val sleepStartByDay: Map<String, Long>)
+data class NightData(
+    /** Night figures with the nights of [sickDays] taken out. */
+    val nightByDay: Map<String, NightMetric>,
+    val sleepStartByDay: Map<String, Long>,
+    /** Days the wearer answered that they felt ill, within the nights read. */
+    val sickDays: Set<String> = emptySet(),
+)
+
+/** Every journal answer as question -> the days it was answered yes, and no. */
+data class JournalAnswers(val yes: Map<String, Set<String>>, val no: Map<String, Set<String>>) {
+    val sickDays: Set<String> get() = yes.filterKeys { SickDays.isSickQuestion(it) }.values.flatten().toSet()
+}
 
 /** Reads from the shared database for the fork's analysis screens, the weekly report and the Coach. */
 object PersonalData {
@@ -57,8 +72,25 @@ object PersonalData {
                     val main = sessions.maxByOrNull { it.endTs - it.startTs }!!
                     main.startTsAdjusted ?: main.startTs
                 }
-            NightData(nightMetrics(days), starts)
+            val all = nightMetrics(days)
+            val sick = journalAnswers(repo).sickDays.filter { it in all }.toSet()
+            NightData(all - sick, starts, sick)
         }
+
+    /**
+     * The journal as the comparisons read it: the app's own journal and the imported WHOOP one, by the
+     * exact question asked. An answer is filed under the day after the day it describes, which is the
+     * day that night's figures are stored under, so the two share a key.
+     */
+    suspend fun journalAnswers(repo: WhoopRepository): JournalAnswers = withContext(Dispatchers.IO) {
+        val rows = runCatching { repo.journal(com.noop.ui.JOURNAL_DEVICE_ID, "0000-01-01", "9999-12-31") }.getOrDefault(emptyList()) +
+            runCatching { repo.journal("my-whoop", "0000-01-01", "9999-12-31") }.getOrDefault(emptyList())
+        val yes = HashMap<String, MutableSet<String>>()
+        val no = HashMap<String, MutableSet<String>>()
+        for (r in rows) (if (r.answeredYes) yes else no).getOrPut(r.question) { HashSet() }.add(r.day)
+        // A day answered both ways (once imported, once by hand) is taken as yes.
+        JournalAnswers(yes, no.mapValues { (q, days) -> days - yes[q].orEmpty() })
+    }
 
     /** Scores every meal logged in the analysis window and joins each day's last meal to its night. */
     suspend fun meals(
@@ -85,6 +117,10 @@ object PersonalData {
             val scored = MealInsights.response(event, minutes, entries)
             if (scored != null) responses.add(scored) else unscored++
         }
-        MealAnalysis(responses, unscored, MealInsights.nights(recent, nights.nightByDay, nights.sleepStartByDay, zone))
+        MealAnalysis(
+            responses, unscored, MealInsights.nights(recent, nights.nightByDay, nights.sleepStartByDay, zone),
+            fasts = MoreExperiments.fasts(recent, nights.nightByDay, zone),
+            sickNights = nights.sickDays.size,
+        )
     }
 }

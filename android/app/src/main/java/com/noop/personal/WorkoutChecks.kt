@@ -134,6 +134,34 @@ object RouteBenchmark {
         )
     }
 
+    /**
+     * The latest run of a route as running only, against the same for its earlier runs. [paceByStart]
+     * is a workout's start (epoch seconds) -> its running-only pace in seconds per kilometre, from the
+     * pace coach's records. null until the latest run has one.
+     */
+    fun runningLine(group: RouteGroup, paceByStart: Map<Long, Double>): String? {
+        // A saved workout keeps its end and its length; the record keeps the start. The two are matched
+        // within a couple of minutes, which no two workouts of one route can share.
+        fun paceOf(run: RouteRun): Double? {
+            val start = run.endTs - Math.round(run.minutes * 60.0)
+            return paceByStart.entries.firstOrNull { kotlin.math.abs(it.key - start) <= START_MATCH_SECONDS }?.value
+        }
+        val latest = group.runs.firstOrNull()?.let { paceOf(it) } ?: return null
+        val earlier = group.runs.drop(1).take(BASELINE_RUNS).mapNotNull { paceOf(it) }
+        val now = paceLabel(Math.round(latest).toInt())
+        if (earlier.size < 3) return "Running only, walking left out: $now per km."
+        val usual = MealInsights.median(earlier)
+        val diff = Math.round(latest - usual).toInt()
+        val against = when {
+            diff <= -3 -> "${-diff} seconds quicker than"
+            diff >= 3 -> "$diff seconds slower than"
+            else -> "about the same as"
+        }
+        return "Running only, walking left out: $now per km, $against your usual ${paceLabel(Math.round(usual).toInt())}."
+    }
+
+    const val START_MATCH_SECONDS = 120L
+
     /** How many of the latest runs are read together as "lately". */
     const val RECENT_RUNS = 4
     /** A change in heart rate smaller than this is not called a change. */

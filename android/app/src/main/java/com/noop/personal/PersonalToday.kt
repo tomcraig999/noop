@@ -533,6 +533,7 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
         }
 
         // Quick log: a meal in one tap and a nap. Always here, whatever else is done.
+        FeelCard()
         QuickLogCard(viewModel)
 
         // Live heart rate: one slim row, one tap to the Live screen.

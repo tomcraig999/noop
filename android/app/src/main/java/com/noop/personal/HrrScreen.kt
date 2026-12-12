@@ -242,6 +242,11 @@ private fun RouteCard(routes: List<RouteGroup>, zone: ZoneId) {
             Text(RouteBenchmark.verdict(c), style = NoopType.subhead, color = Palette.textSecondary)
             Text("These figures cover the whole workout, including any walking. The Running pace card leaves the walking out.", style = NoopType.caption, color = Palette.textTertiary)
             RouteBenchmark.trend(group)?.let { Text(it, style = NoopType.subhead, color = Palette.textPrimary) }
+            val runningContext = androidx.compose.ui.platform.LocalContext.current
+            val paceByStart = remember {
+                VoiceStore(runningContext).runs().mapNotNull { r -> r.paceSecPerKm?.let { r.startMs / 1000L to it } }.toMap()
+            }
+            RouteBenchmark.runningLine(group, paceByStart)?.let { Text(it, style = NoopType.subhead, color = Palette.textPrimary) }
             Text(
                 "Usual is the middle of your ${c.earlierRuns} runs before this one. Heat, hills, sleep and illness all move it; " +
                     "a rise that lasts several runs is the thing to notice. The trend line is ground covered per heartbeat.",

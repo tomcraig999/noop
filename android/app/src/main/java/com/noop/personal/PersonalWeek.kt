@@ -50,6 +50,11 @@ object PersonalWeek {
         zone: ZoneId = ZoneId.systemDefault(),
         /** Minute of the day now; the end of the day by default, which counts every slot as due. */
         nowMinute: Int = 24 * 60,
+        /** The running part of each GPS workout, walking left out. */
+        runs: List<PaceRun> = emptyList(),
+        /** Day a night ended -> the minute of the day it began, with the usual bedtime, for late nights. */
+        sleepStartMinuteByDay: Map<String, Int> = emptyMap(),
+        usualBedtimeMinute: Int? = null,
     ): List<WeekSection> {
         val thisWeek = daysSoFar(today)
         val lastWeek = previousWeek(today)
@@ -134,6 +139,45 @@ object PersonalWeek {
             }
             out.add(WeekSection("Meals", "${count(mealsNow.size, "meal")} logged", lines))
         }
+
+        // Running: the running-only pace of each run, against the week before.
+        fun runsIn(week: List<String>) = runs.filter { it.paceSecPerKm != null && MealInsights.dayKey(it.startMs / 1000L, zone) in week }
+        fun pace(of: List<PaceRun>): Int? {
+            val metres = of.sumOf { it.runMetres }
+            return if (metres > 0) Math.round(of.sumOf { it.runSeconds } / (metres / 1000.0)).toInt() else null
+        }
+        val runsNow = runsIn(thisWeek)
+        val paceNow = pace(runsNow)
+        if (paceNow != null) {
+            val km = String.format(java.util.Locale.US, "%.1f", runsNow.sumOf { it.runMetres } / 1000.0)
+            val lines = arrayListOf("${count(runsNow.size, "run")}, $km km of running. Walking is left out.")
+            pace(runsIn(lastWeek))?.let { then ->
+                val diff = paceNow - then
+                lines.add(
+                    "Week before: ${paceLabel(then)} per km" + when {
+                        diff <= -3 -> ", so ${-diff} seconds quicker this week."
+                        diff >= 3 -> ", so $diff seconds slower this week."
+                        else -> ", about the same."
+                    },
+                )
+            }
+            runsNow.mapNotNull { it.bestKmSeconds }.minOrNull()?.let { lines.add("Fastest kilometre: ${paceLabel(it.toInt())}.") }
+            out.add(WeekSection("Running", "${paceLabel(paceNow)} per km", lines))
+        }
+
+        // Late nights this week, by the same rule as the Experiments card.
+        if (usualBedtimeMinute != null) {
+            val recorded = thisWeek.count { it in sleepStartMinuteByDay }
+            if (recorded > 0) {
+                val late = MoreExperiments.lateCount(sleepStartMinuteByDay, thisWeek, usualBedtimeMinute)
+                val from = (usualBedtimeMinute + MoreExperiments.LATE_AFTER_MINUTES) % (24 * 60)
+                val lines = arrayListOf("Of ${count(recorded, "night")} recorded. Late means after ${"%02d:%02d".format(from / 60, from % 60)}.")
+                if (lastWeek.any { it in sleepStartMinuteByDay }) {
+                    lines.add("Week before: ${MoreExperiments.lateCount(sleepStartMinuteByDay, lastWeek, usualBedtimeMinute)}.")
+                }
+                out.add(WeekSection("Late nights", "$late", lines))
+            }
+        }
         return out
     }
 
@@ -178,10 +222,17 @@ object PersonalWeekNotifier {
         }.getOrDefault(emptyList())
         val myDay = MyDayStore.get(app)
         val movement = MovementStore.get(app)
+        val zone = java.time.ZoneId.systemDefault()
+        val times = runCatching {
+            (app as? com.noop.NoopApplication)?.activeDeviceId?.let { PersonalData.sleepTimes(repo, it, zone) }
+        }.getOrNull().orEmpty()
         return PersonalWeek.build(
             readings, BpPrefs(app).target(), myDay.config(), myDay.log(), movement.entries(), movement.meals(),
             today, com.noop.ui.ClockPrefs.uses24Hour(app),
             nowMinute = if (today == LocalDate.now()) java.time.LocalTime.now().toSecondOfDay() / 60 else 24 * 60,
+            runs = VoiceStore(app).runs(),
+            sleepStartMinuteByDay = times.associate { it.first to SleepStartCheck.minuteOfDay(it.second, zone) },
+            usualBedtimeMinute = SleepStartCheck.usualBedtimeMinute(times.map { it.second to it.third }, zone),
         )
     }
 

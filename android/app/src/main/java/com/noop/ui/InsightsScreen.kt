@@ -523,6 +523,9 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
                     com.noop.personal.JournalOverlap.notes(behaviours, controls)
                         .mapValues { com.noop.personal.JournalOverlap.text(it.value) }
                 },
+                sickNote = remember(behaviours) {
+                    com.noop.personal.SickDays.note(com.noop.personal.SickDays.fromBehaviours(behaviours).size)
+                },
             )
         }
         }
@@ -749,6 +752,7 @@ private fun BehaviourSection(
     ranked: List<BehaviorEffect>,
     // Fork-only: behaviour -> a line naming the other answers that fall on the same days.
     overlapNotes: Map<String, String> = emptyMap(),
+    sickNote: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         Row(
@@ -769,6 +773,8 @@ private fun BehaviourSection(
             )
         }
 
+        // Fork-only
+        sickNote?.let { com.noop.personal.OverlapNoteLine(it) }
         if (ranked.isEmpty()) {
             NoopCard {
                 Text(
@@ -1613,7 +1619,9 @@ private fun buildModel(
 
 /** Rank behaviour effects for one outcome by |Cohen's d|, significant first. */
 private fun rankEffects(model: InsightModel, outcome: Outcome): List<BehaviorEffect> {
-    val outcomeDays = model.outcomeByDay[outcome] ?: emptyMap()
+    // Fork-only: nights the wearer answered that they felt ill are left out, as on the fork's own screens.
+    val personalSick = com.noop.personal.SickDays.fromBehaviours(model.behaviours)
+    val outcomeDays = (model.outcomeByDay[outcome] ?: emptyMap()).filterKeys { it !in personalSick }
     if (outcomeDays.isEmpty()) return emptyList()
     // Through the shared engine, not a local copy. This screen used to carry its own with/without split,
     // its own pooled-SD Cohen's d and a "crude significance" (|d| >= 0.5 with >= 3 a side) where iOS's

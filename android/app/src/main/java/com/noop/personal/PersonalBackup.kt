@@ -25,6 +25,7 @@ object PersonalBackup {
     /** Every preferences file the fork owns. Notification bookkeeping (battery watch) is left out. */
     val FILES: List<String> = listOf(
         "personal_my_day", "personal_movement", "personal_bp", "personal_ui", "personal_light", "personal_week",
+        "personal_voice", "personal_feel", "personal_journal",
     )
 
     /** The entry's JSON for the current state of [FILES]. */

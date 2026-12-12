@@ -37,6 +37,9 @@ data class ExportInput(
     val moves: List<MoveEntry>,
     val meals: List<MealEvent>,
     val journal: List<JournalEntry>,
+    /** The running part of each GPS workout, and the morning 1 to 5 rating by day. */
+    val runs: List<PaceRun> = emptyList(),
+    val feel: Map<String, Int> = emptyMap(),
     /** Plain-English lines already worked out elsewhere: this week's report and the meal findings. */
     val summaryLines: List<String>,
     val zone: ZoneId = ZoneId.systemDefault(),
@@ -77,6 +80,8 @@ object AiExportBuilder {
         "sleep_efficiency_pct is the share of time in bed spent asleep, as a percentage.",
         "The journal is grouped by question: yes_days and no_days list the days each answer is filed under. A day in neither list was not answered, which is not a no.",
         "written_by_app true means the app recorded every answer to that question itself (a ticked supplement, a logged walk); false means the person answered by hand; \"some\" means both happened, and app_written_days lists the days the app wrote. A supplement not yet ticked today has no entry until the day is over.",
+        "runs holds the running part of each GPS workout: the walk before and after is left out, so running_pace_sec_per_km is the pace actually run. A workout's own minutes and distance_m cover the whole workout, walking included.",
+        "morning_feel is the wearer's own 1 (rough) to 5 (great) rating of how they felt that morning, given before looking at Recovery.",
         "Meals are named by the slot they were logged in (Breakfast, Lunch, Dinner), not by what was eaten. last_of_day true marks the day's final meal: one logged as Dinner, or eaten from 14:00 on. A day with no such meal has no last_of_day entry, which means it was not logged, not that nothing was eaten.",
         "A night's figures (sleep, hrv_ms, resting_hr, recovery_pct) are filed under the day the night ended.",
         "A journal answer is filed under the day AFTER the thing it describes, which is the app's convention: something done on the 3rd appears under the 4th.",
@@ -91,6 +96,28 @@ object AiExportBuilder {
     fun writtenByApp(day: String, question: String, input: ExportInput): Boolean =
         if (question in input.mixedQuestions) "$day|$question" in input.appWrittenAnswers
         else question in input.automaticQuestions
+
+    private fun runsJson(input: ExportInput, cutoffKey: String, zone: ZoneId): JSONArray {
+        val out = JSONArray()
+        for (r in input.runs.sortedBy { it.startMs }) {
+            val pace = r.paceSecPerKm ?: continue
+            if (MealInsights.dayKey(r.startMs / 1000L, zone) < cutoffKey) continue
+            val o = JSONObject().put("start", iso(r.startMs / 1000L, zone))
+                .put("running_minutes", round1(r.runSeconds / 60.0))
+                .put("running_km", Math.round(r.runMetres / 10.0) / 100.0)
+                .put("running_pace_sec_per_km", Math.round(pace))
+                .put("goal_pace_sec_per_km", r.targetSecPerKm)
+            r.bestKmSeconds?.let { o.put("fastest_km_sec", it) }
+            out.put(o)
+        }
+        return out
+    }
+
+    private fun feelJson(input: ExportInput, cutoffKey: String): JSONArray {
+        val out = JSONArray()
+        for ((day, rating) in input.feel.toSortedMap()) if (day >= cutoffKey) out.put(JSONObject().put("day", day).put("rating", rating))
+        return out
+    }
 
     fun json(input: ExportInput): JSONObject {
         val zone = input.zone
@@ -205,6 +232,8 @@ object AiExportBuilder {
             .put("supplements", JSONObject().put("stack", stack).put("taken_by_day", taken))
             .put("movement", moves)
             .put("meals", meals)
+            .put("runs", runsJson(input, cutoffKey, zone))
+            .put("morning_feel", feelJson(input, cutoffKey))
             .put("journal", journal)
     }
 
@@ -306,6 +335,7 @@ object AiExporter {
                 generatedAt = LocalDateTime.now(), periodDays = period, age = profile.age, sex = profile.sex,
                 days = days, workouts = workouts, readings = readings, stack = myDay.config(), takenLog = myDay.log(),
                 moves = movement.entries(), meals = movement.meals(), journal = journal, summaryLines = summary, zone = zone,
+                runs = VoiceStore(app).runs(), feel = FeelStore(app).ratings(),
                 sleeps = PersonalData.sleepTimes(repo, deviceId, zone),
                 automaticQuestions = PersonalJournal.automaticQuestions(app),
                 // Questions answered by hand on some days and by the app on others. Each answer is

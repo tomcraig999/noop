@@ -136,6 +136,7 @@ class PersonalBatteryWorker(context: Context, params: WorkerParameters) : Corout
         runCatching {
             (applicationContext as? com.noop.NoopApplication)?.repository?.let { PersonalJournalAuto.sync(applicationContext, it) }
         }
+        runCatching { BpEveningReminder.maybeNotify(applicationContext) }
         runCatching { AiExporter.maybeDaily(applicationContext) }
         return Result.success()
     }

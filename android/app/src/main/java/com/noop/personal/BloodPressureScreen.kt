@@ -147,6 +147,18 @@ fun BloodPressureScreen(viewModel: AppViewModel) {
                 }
             }
 
+            var eveningReminder by remember { mutableStateOf(BpEveningReminder.enabled(context)) }
+            NoopCard {
+                SettingsToggleRow(
+                    title = "Remind me to take an evening reading",
+                    detail = "A notification between 18:00 and 21:00, at most twice a week, until two evening readings a week are being logged.",
+                    checked = eveningReminder,
+                    onCheckedChange = {
+                        eveningReminder = it
+                        BpEveningReminder.setEnabled(context, it)
+                    },
+                )
+            }
             TargetCard(target = target) { updated ->
                 target = updated
                 bpPrefs.saveTarget(updated)
