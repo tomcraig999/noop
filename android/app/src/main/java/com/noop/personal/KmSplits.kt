@@ -155,46 +155,203 @@ object KmSplits {
         if (s.full) paceLabel(s.seconds.toInt()) else "${paceLabel(Math.round(s.paceSecPerKm).toInt())} /km"
 }
 
-/** In the workout detail sheet: each kilometre's time and average heart rate, when they were recorded. */
-@Composable
-fun KmSplitsSection(row: WorkoutRow) {
-    val context = LocalContext.current
-    val splits = remember(row.startTs) { KmSplits.forWorkout(VoiceStore(context).splits(), row.startTs) }
-    val run = remember(row.startTs) {
-        VoiceStore(context).runs().firstOrNull { kotlin.math.abs(it.startMs / 1000L - row.startTs) <= KmSplits.START_MATCH_SECONDS }
+/** The running kilometres of a workout, first half against second half. */
+data class HalfComparison(val paceDiff: Int, val hrDiff: Int?, val kilometresEach: Int)
+
+/** The figures the workout detail sheet adds to a workout, worked out from what was recorded for it. */
+object WorkoutDetailMath {
+    /** Kilometres needed before a first half and a second half mean anything. */
+    const val MIN_RUNNING_KM = 4
+    const val SAME_PACE_SECONDS = 4
+    const val SAME_ROUTE_TOLERANCE = 0.06
+    const val USUAL_WORKOUTS = 10
+    const val MIN_USUAL_WORKOUTS = 3
+
+    /** The full kilometres run at or faster than [slowestRunPace]: a walked kilometre is not one. */
+    fun runningKm(splits: List<KmSplit>, slowestRunPace: Int): List<KmSplit> =
+        splits.filter { it.full && it.paceSecPerKm <= slowestRunPace }
+
+    /**
+     * Second half of the running against the first: the change in pace (seconds per km, positive is
+     * slower) and in heart rate. With an odd count the middle kilometre belongs to neither half.
+     * null with fewer than [MIN_RUNNING_KM] running kilometres.
+     */
+    fun halves(splits: List<KmSplit>, slowestRunPace: Int): HalfComparison? {
+        val km = runningKm(splits, slowestRunPace)
+        if (km.size < MIN_RUNNING_KM) return null
+        val n = km.size / 2
+        val first = km.take(n)
+        val second = km.takeLast(n)
+        val pace = Math.round(second.map { it.seconds }.average() - first.map { it.seconds }.average()).toInt()
+        val hr = if ((first + second).all { it.avgHr != null }) {
+            Math.round(second.map { it.avgHr!! }.average() - first.map { it.avgHr!! }.average()).toInt()
+        } else null
+        return HalfComparison(pace, hr, n)
     }
-    if (splits.isEmpty() && run?.paceSecPerKm == null) return
-    val fastest = KmSplits.fastest(splits)
-    val slowestPace = splits.maxOfOrNull { it.paceSecPerKm } ?: 0.0
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(color = Palette.hairline)
-        PersonalCardLabel("Each kilometre")
-        for (s in splits) {
-            val best = s == fastest
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Text(KmSplits.label(s), style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.width(64.dp))
-                // A longer bar is a faster kilometre: its length is the slowest pace over this pace.
-                Box(modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Palette.hairline)) {
-                    val share = if (s.paceSecPerKm > 0 && slowestPace > 0) (KmSplitMath.barShare(s.paceSecPerKm, splits.map { it.paceSecPerKm })).toFloat() else 0f
-                    Box(
-                        modifier = Modifier.fillMaxWidth(share).height(6.dp).clip(RoundedCornerShape(3.dp))
-                            .background(if (best) Palette.textPrimary else Palette.textTertiary),
-                    )
-                }
-                Text(KmSplits.time(s), style = if (best) NoopType.headline else NoopType.subhead, color = Palette.textPrimary)
-                Text(s.avgHr?.let { "$it bpm" } ?: "no HR", style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.width(64.dp))
-            }
+
+    fun halvesText(c: HalfComparison): String {
+        val pace = when {
+            kotlin.math.abs(c.paceDiff) < SAME_PACE_SECONDS -> "the same pace"
+            c.paceDiff > 0 -> "${c.paceDiff} seconds per km slower"
+            else -> "${-c.paceDiff} seconds per km quicker"
         }
-        if (fastest != null && splits.count { it.full } > 1) {
-            Text("Fastest: kilometre ${fastest.km}. A longer bar is a faster kilometre.", style = NoopType.caption, color = Palette.textTertiary)
+        val hr = when {
+            c.hrDiff == null -> ""
+            c.hrDiff == 0 -> ", heart rate the same"
+            c.hrDiff > 0 -> ", heart rate ${c.hrDiff} bpm higher"
+            else -> ", heart rate ${-c.hrDiff} bpm lower"
         }
-        run?.paceSecPerKm?.let { pace ->
-            val km = String.format(java.util.Locale.US, "%.1f", run.runMetres / 1000.0)
-            Text(
-                "Running only: ${paceLabel(Math.round(pace).toInt())} per km over $km km. The kilometres above cover the whole workout, walking included.",
-                style = NoopType.subhead,
-                color = Palette.textSecondary,
+        return "Second half of the running against the first (${c.kilometresEach} km each): $pace$hr."
+    }
+
+    /**
+     * The splits of the most recent earlier workout of the same sport and near enough the same
+     * distance to be the same route, or empty when there is none with splits recorded.
+     */
+    fun previousOnRoute(row: WorkoutRow, rows: List<WorkoutRow>, byStart: Map<Long, List<KmSplit>>): List<KmSplit> {
+        val distance = row.distanceM ?: return emptyList()
+        if (distance <= 0) return emptyList()
+        return rows.asSequence()
+            .filter { it.startTs < row.startTs && it.sport.equals(row.sport, ignoreCase = true) }
+            .filter { other -> other.distanceM?.let { kotlin.math.abs(it - distance) / distance <= SAME_ROUTE_TOLERANCE } == true }
+            .sortedByDescending { it.startTs }
+            .map { KmSplits.forWorkout(byStart, it.startTs) }
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
+    }
+
+    /**
+     * The line under a kilometre: how it went against the same kilometre last time, and against the
+     * goal pace when that kilometre was run and not walked. null when there is nothing to say.
+     */
+    fun rowNote(split: KmSplit, previous: List<KmSplit>, goal: Int?, slowestRunPace: Int): String? {
+        if (!split.full) return null
+        val parts = ArrayList<String>()
+        previous.firstOrNull { it.km == split.km && it.full }?.let { last ->
+            val diff = (split.seconds - last.seconds).toInt()
+            parts.add(
+                when {
+                    diff <= -1 -> "${seconds(-diff)} quicker than last time"
+                    diff >= 1 -> "${seconds(diff)} slower than last time"
+                    else -> "same as last time"
+                },
             )
+        }
+        if (goal != null && split.paceSecPerKm <= slowestRunPace) {
+            val diff = split.seconds.toInt() - goal
+            parts.add(
+                when {
+                    diff <= -1 -> "${seconds(-diff)} ahead of goal"
+                    diff >= 1 -> "${seconds(diff)} behind goal"
+                    else -> "on goal"
+                },
+            )
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    private fun seconds(n: Int): String = if (n == 1) "1 second" else "$n seconds"
+
+    /**
+     * This workout's Load, and how it stands against the middle of the wearer's last few workouts of
+     * the same sport. null when the workout has no Effort to read it from.
+     */
+    fun loadLine(row: WorkoutRow, rows: List<WorkoutRow>, denominator: Double): String? {
+        val load = row.strain?.let { LoadMath.fromEffort(it, denominator) }?.takeIf { it > 0 } ?: return null
+        val earlier = rows.filter { it.startTs < row.startTs && it.sport.equals(row.sport, ignoreCase = true) }
+            .sortedByDescending { it.startTs }
+            .mapNotNull { it.strain }.take(USUAL_WORKOUTS).map { LoadMath.fromEffort(it, denominator) }
+        if (earlier.size < MIN_USUAL_WORKOUTS) return "Load ${Math.round(load)}."
+        val usual = MealInsights.median(earlier)
+        if (usual <= 0) return "Load ${Math.round(load)}."
+        val ratio = load / usual
+        val against = if (ratio in 0.9..1.1) "about your usual" else String.format(java.util.Locale.US, "%.1f× your usual", ratio)
+        return "Load ${Math.round(load)}, $against for this activity (${Math.round(usual)})."
+    }
+
+    /** Running against the rest of the workout. null without a running record or the workout's length. */
+    fun runWalkLine(run: PaceRun?, row: WorkoutRow): String? {
+        val pace = run?.paceSecPerKm ?: return null
+        val total = (row.durationS?.toLong() ?: (row.endTs - row.startTs)).coerceAtLeast(0)
+        val runKm = String.format(java.util.Locale.US, "%.1f", run.runMetres / 1000.0)
+        val running = "Running: ${VoicePhrases.duration(run.runSeconds)}, $runKm km at ${paceLabel(Math.round(pace).toInt())} per km."
+        val rest = total - run.runSeconds
+        if (rest < 60) return "$running All of it was running."
+        val restMetres = (row.distanceM ?: 0.0) - run.runMetres
+        val walking = if (restMetres >= 100.0) {
+            val km = String.format(java.util.Locale.US, "%.1f", restMetres / 1000.0)
+            " Walking: ${VoicePhrases.duration(rest)}, $km km at ${paceLabel(Math.round(rest / (restMetres / 1000.0)).toInt())} per km."
+        } else " Not running: ${VoicePhrases.duration(rest)}."
+        return running + walking
+    }
+}
+
+/**
+ * In the workout detail sheet: each kilometre's time and average heart rate when they were recorded,
+ * then the lines that describe the workout as a whole. [rows] is the workout list, for comparisons.
+ */
+@Composable
+fun KmSplitsSection(row: WorkoutRow, rows: List<WorkoutRow> = emptyList()) {
+    val context = LocalContext.current
+    val store = remember { VoiceStore(context) }
+    val allSplits = remember(row.startTs) { store.splits() }
+    val splits = remember(row.startTs) { KmSplits.forWorkout(allSplits, row.startTs) }
+    val run = remember(row.startTs) {
+        store.runs().firstOrNull { kotlin.math.abs(it.startMs / 1000L - row.startTs) <= KmSplits.START_MATCH_SECONDS }
+    }
+    val settings = remember { store.settings() }
+    val slowestRun = settings.runPaceSecPerKm + RunTracker.STOP_MARGIN
+    val goal = run?.targetSecPerKm?.takeIf { settings.paceCoach }
+    val previous = remember(row.startTs, rows.size) { WorkoutDetailMath.previousOnRoute(row, rows, allSplits) }
+    val load = remember(row.startTs, rows.size) {
+        val denominator = com.noop.analytics.StrainScorer.logMapDenominator(
+            com.noop.ui.NoopPrefs.effortMethod(context), com.noop.ui.ProfileStore.from(context).sex,
+        )
+        WorkoutDetailMath.loadLine(row, rows, denominator)
+    }
+    val halves = WorkoutDetailMath.halves(splits, slowestRun)
+    val runWalk = WorkoutDetailMath.runWalkLine(run, row)
+    if (splits.isEmpty() && load == null && runWalk == null) return
+
+    val fastest = KmSplits.fastest(splits)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (splits.isNotEmpty()) {
+            HorizontalDivider(color = Palette.hairline)
+            PersonalCardLabel("Each kilometre")
+            for (s in splits) {
+                val best = s == fastest
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(KmSplits.label(s), style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.width(64.dp))
+                    // A longer bar is a faster kilometre.
+                    Box(modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Palette.hairline)) {
+                        val share = KmSplitMath.barShare(s.paceSecPerKm, splits.map { it.paceSecPerKm }).toFloat()
+                        Box(
+                            modifier = Modifier.fillMaxWidth(share).height(6.dp).clip(RoundedCornerShape(3.dp))
+                                .background(if (best) Palette.textPrimary else Palette.textTertiary),
+                        )
+                    }
+                    Text(KmSplits.time(s), style = if (best) NoopType.headline else NoopType.subhead, color = Palette.textPrimary)
+                    Text(s.avgHr?.let { "$it bpm" } ?: "no HR", style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.width(64.dp))
+                }
+                WorkoutDetailMath.rowNote(s, previous, goal, slowestRun)?.let {
+                    Text(it, style = NoopType.caption, color = Palette.textTertiary)
+                }
+            }
+            val notes = listOfNotNull(
+                if (fastest != null && splits.count { it.full } > 1) "Fastest: kilometre ${fastest.km}. A longer bar is a faster kilometre." else null,
+                if (previous.isNotEmpty()) "Last time is your previous workout of this activity over the same distance." else null,
+                if (goal != null) "Goal: ${paceLabel(goal)} per km, the coach's goal when this was recorded." else null,
+            )
+            if (notes.isNotEmpty()) Text(notes.joinToString(" "), style = NoopType.caption, color = Palette.textTertiary)
+        }
+        val lines = listOfNotNull(halves?.let { WorkoutDetailMath.halvesText(it) }, runWalk, load)
+        if (lines.isNotEmpty()) {
+            HorizontalDivider(color = Palette.hairline)
+            PersonalCardLabel("This workout")
+            for (line in lines) Text(line, style = NoopType.subhead, color = Palette.textSecondary)
+            if (load != null) {
+                Text("Load doubles when the work doubles; Effort is the same work on a compressed scale.", style = NoopType.caption, color = Palette.textTertiary)
+            }
         }
     }
 }

@@ -113,4 +113,83 @@ class KmSplitsTest {
         assertTrue(KmSplitMath.barShare(350.0, paces) in 0.36..0.99)
         assertEquals(1.0, KmSplitMath.barShare(350.0, listOf(350.0, 350.0)), 1e-9)
     }
+
+    // ---- The lines that describe the workout as a whole ----
+
+    private fun km(n: Int, seconds: Long, hr: Int? = 150, metres: Double = 1000.0) = KmSplit(n, seconds, metres, hr)
+    private fun row(start: Long, minutes: Int, distance: Double?, effort: Double? = null, sport: String = "Running") =
+        com.noop.data.WorkoutRow(deviceId = "d", startTs = start, endTs = start + minutes * 60L, sport = sport, source = "manual", strain = effort, distanceM = distance)
+
+    @Test
+    fun theSecondHalfIsSetAgainstTheFirstOverRunningKilometresOnly() {
+        // A walked first and last kilometre, six run in between: drift of 8 bpm at a steady pace.
+        val splits = listOf(km(1, 600, 110), km(2, 340, 146), km(3, 338, 148), km(4, 341, 150), km(5, 339, 154), km(6, 340, 156), km(7, 342, 158), km(8, 620, 120))
+        assertEquals(6, WorkoutDetailMath.runningKm(splits, 420).size)
+        val c = WorkoutDetailMath.halves(splits, 420)!!
+        assertEquals(HalfComparison(paceDiff = 1, hrDiff = 8, kilometresEach = 3), c)
+        assertEquals("Second half of the running against the first (3 km each): the same pace, heart rate 8 bpm higher.", WorkoutDetailMath.halvesText(c))
+        // A fade: slower and lower. And a negative split: quicker.
+        assertEquals(
+            "Second half of the running against the first (2 km each): 20 seconds per km slower, heart rate 4 bpm lower.",
+            WorkoutDetailMath.halvesText(WorkoutDetailMath.halves(listOf(km(1, 330, 156), km(2, 330, 156), km(3, 350, 152), km(4, 350, 152)), 420)!!),
+        )
+        assertTrue(WorkoutDetailMath.halvesText(WorkoutDetailMath.halves(listOf(km(1, 350), km(2, 350), km(3, 345), km(4, 335), km(5, 335)), 420)!!).contains("15 seconds per km quicker, heart rate the same"))
+        assertNull("three running kilometres is too few", WorkoutDetailMath.halves(splits.take(4), 420))
+        assertNull(WorkoutDetailMath.halves(listOf(km(1, 330, null), km(2, 330), km(3, 330), km(4, 330)), 420)!!.hrDiff)
+    }
+
+    @Test
+    fun eachKilometreIsSetAgainstLastTimeOnTheSameRouteAndAgainstTheGoal() {
+        val now = 1_700_600_000L
+        val rows = listOf(
+            row(now, 42, 6550.0), row(now - 86_400, 43, 6600.0), row(now - 2 * 86_400, 30, 4000.0),
+            row(now - 3 * 86_400, 80, 6500.0, sport = "Walking"), row(now - 4 * 86_400, 44, 6540.0),
+        )
+        val byStart = mapOf(
+            (now - 86_400) * 1000 to listOf(km(1, 400), km(2, 348)),
+            (now - 2 * 86_400) * 1000 to listOf(km(1, 300)),
+            (now - 3 * 86_400) * 1000 to listOf(km(1, 700)),
+            (now - 4 * 86_400) * 1000 to listOf(km(1, 390)),
+        )
+        val previous = WorkoutDetailMath.previousOnRoute(rows[0], rows, byStart)
+        assertEquals("the latest earlier run of the same distance, not the shorter run or the walk", listOf(400L, 348L), previous.map { it.seconds })
+        assertEquals("8 seconds quicker than last time · 10 seconds behind goal", WorkoutDetailMath.rowNote(km(2, 340), previous, 330, 420))
+        assertEquals("12 seconds slower than last time · 30 seconds behind goal", WorkoutDetailMath.rowNote(km(2, 360), previous, 330, 420))
+        assertEquals("same as last time · 18 seconds ahead of goal", WorkoutDetailMath.rowNote(km(2, 348), previous.map { it.copy(seconds = 348) }, 366, 420))
+        assertEquals("a walked kilometre is not judged against the goal", "200 seconds slower than last time", WorkoutDetailMath.rowNote(km(1, 600), previous, 330, 420))
+        assertEquals("on goal", WorkoutDetailMath.rowNote(km(3, 330), previous, 330, 420))
+        assertNull(WorkoutDetailMath.rowNote(km(3, 330), previous, null, 420))
+        assertNull("a part-kilometre has no note", WorkoutDetailMath.rowNote(km(2, 200, metres = 550.0), previous, 330, 420))
+        assertTrue(WorkoutDetailMath.previousOnRoute(rows[0].copy(distanceM = null), rows, byStart).isEmpty())
+        assertTrue("nothing earlier", WorkoutDetailMath.previousOnRoute(rows[4], rows, byStart).isEmpty())
+    }
+
+    @Test
+    fun aWorkoutsLoadIsSetAgainstTheWearersUsualForThatActivity() {
+        val d = 7201.0
+        val now = 1_700_600_000L
+        fun run(daysAgo: Int, load: Double) = row(now - daysAgo * 86_400L, 40, 6500.0, LoadMath.toEffort(load, d))
+        val rows = listOf(run(0, 180.0), run(1, 100.0), run(2, 120.0), run(3, 140.0), row(now - 4 * 86_400L, 30, null, LoadMath.toEffort(900.0, d), sport = "Cycling"))
+        assertEquals("Load 180, 1.5× your usual for this activity (120).", WorkoutDetailMath.loadLine(rows[0], rows, d))
+        assertEquals("Load 126, about your usual for this activity (120).", WorkoutDetailMath.loadLine(run(0, 126.0), rows, d))
+        assertEquals("too few earlier ones to call anything usual", "Load 120.", WorkoutDetailMath.loadLine(rows[2], rows, d))
+        assertNull(WorkoutDetailMath.loadLine(row(now, 40, 6500.0, null), rows, d))
+    }
+
+    @Test
+    fun runningIsSetApartFromTheWalkingInTheSameWorkout() {
+        val workout = row(1_700_600_000L, 42, 6550.0)
+        val run = PaceRun(1_700_600_000_000L, 1812, 5400.0, 321, 330)
+        assertEquals(
+            "Running: 30 minutes 12, 5.4 km at 5:36 per km. Walking: 11 minutes 48, 1.2 km at 10:16 per km.",
+            WorkoutDetailMath.runWalkLine(run, workout),
+        )
+        assertEquals(
+            "Running: 30 minutes 12, 5.4 km at 5:36 per km. All of it was running.",
+            WorkoutDetailMath.runWalkLine(run, row(1_700_600_000L, 30, 5400.0).copy(durationS = 1840.0)),
+        )
+        assertTrue(WorkoutDetailMath.runWalkLine(run, workout.copy(distanceM = null))!!.endsWith("Not running: 11 minutes 48."))
+        assertNull(WorkoutDetailMath.runWalkLine(null, workout))
+        assertNull("too little running to quote a pace", WorkoutDetailMath.runWalkLine(PaceRun(0, 20, 60.0, null, 330), workout))
+    }
 }
