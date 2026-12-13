@@ -311,10 +311,15 @@ fun KmSplitsSection(row: WorkoutRow, rows: List<WorkoutRow> = emptyList()) {
     }
     val halves = WorkoutDetailMath.halves(splits, slowestRun)
     val runWalk = WorkoutDetailMath.runWalkLine(run, row)
-    if (splits.isEmpty() && load == null && runWalk == null) return
+    val hasRoute = !row.routePolyline.isNullOrEmpty()
+    if (splits.isEmpty() && load == null && runWalk == null && !hasRoute) return
 
     val fastest = KmSplits.fastest(splits)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (hasRoute) {
+            HorizontalDivider(color = Palette.hairline)
+            RouteMapSection(row.routePolyline, splits, slowestRun)
+        }
         if (splits.isNotEmpty()) {
             HorizontalDivider(color = Palette.hairline)
             PersonalCardLabel("Each kilometre")
