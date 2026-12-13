@@ -39,6 +39,14 @@ class VoiceStore(context: Context) {
     /** The running part of each coached workout, newest first. */
     fun runs(): List<PaceRun> = PaceRunCodec.decode(prefs.getString("paceRuns", null))
 
+    /** Kilometre splits by workout start (epoch milliseconds). */
+    fun splits(): Map<Long, List<KmSplit>> = KmSplitCodec.decode(prefs.getString("kmSplits", null))
+
+    fun saveSplits(startMs: Long, splits: List<KmSplit>) {
+        if (splits.isEmpty()) return
+        prefs.edit().putString("kmSplits", KmSplitCodec.encode(splits() + (startMs to splits))).apply()
+    }
+
     fun saveRun(run: PaceRun) {
         prefs.edit().putString("paceRuns", PaceRunCodec.encode(PaceRunCodec.upsert(runs(), run))).apply()
     }
@@ -220,7 +228,9 @@ object PersonalVoice {
                 val settings = store.settings()
                 val coach = VoiceCoach(settings)
                 val pace = PaceCoach(settings, startMs)
+                val recorder = SplitRecorder()
                 var savedSeconds = 0L
+                var savedSplits = 0
                 while (workout.value?.startMs == startMs) {
                     val w = workout.value
                     if (w != null && w.pausedAtMs == null) {
@@ -228,6 +238,13 @@ object PersonalVoice {
                         val tick = VoiceTick(active, w.distanceM, bpm.value?.takeIf { it >= 30 }, w.avgHr.takeIf { it > 0 }, w.gpsEnabled)
                         runCatching { coach.tick(tick).forEach { VoiceOutput.say(app, it, settings) } }
                         runCatching { pace.tick(active, w.distanceM, w.gpsEnabled).forEach { VoiceOutput.say(app, it, settings) } }
+                        if (w.gpsEnabled) runCatching {
+                            recorder.tick(active, w.distanceM, tick.bpm)
+                            if (recorder.splits.size > savedSplits) {
+                                store.saveSplits(startMs, recorder.splits)
+                                savedSplits = recorder.splits.size
+                            }
+                        }
                         // Kept up to date as the run goes, so a run is not lost if the app is closed mid-way.
                         runCatching {
                             pace.record()?.takeIf { it.runSeconds - savedSeconds >= SAVE_EVERY_SECONDS }?.let {
@@ -241,6 +258,7 @@ object PersonalVoice {
                 runCatching {
                     pace.finish()?.let { VoiceOutput.say(app, it, settings) }
                     pace.record()?.let { store.saveRun(it) }
+                    store.saveSplits(startMs, recorder.withPartial())
                 }
             }
         }

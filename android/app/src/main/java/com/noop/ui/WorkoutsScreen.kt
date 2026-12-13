@@ -1629,6 +1629,9 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
                 }
             }
 
+            // Fork-only: each kilometre's time and average heart rate, for workouts tracked with GPS.
+            com.noop.personal.KmSplitsSection(row)
+
             // HR-zone split — imported percentages when present, else derived from strap HR (#410).
             zoneMinutes?.let { z ->
                 val total = z.sum()
