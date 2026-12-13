@@ -2,6 +2,7 @@ package com.noop.personal
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -315,17 +319,26 @@ fun KmSplitsSection(row: WorkoutRow, rows: List<WorkoutRow> = emptyList()) {
     if (splits.isEmpty() && load == null && runWalk == null && !hasRoute) return
 
     val fastest = KmSplits.fastest(splits)
+    // The kilometre tapped in the list, picked out on the route. Tapping it again lets go.
+    var selectedKm by remember(row.startTs) { mutableStateOf<Int?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         if (hasRoute) {
             HorizontalDivider(color = Palette.hairline)
-            RouteMapSection(row.routePolyline, splits, slowestRun)
+            RouteMapSection(row, splits, slowestRun, selectedKm)
         }
         if (splits.isNotEmpty()) {
             HorizontalDivider(color = Palette.hairline)
             PersonalCardLabel("Each kilometre")
             for (s in splits) {
                 val best = s == fastest
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                val picked = s.full && selectedKm == s.km
+                Row(
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (picked) Palette.hairline else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable(enabled = s.full && hasRoute) { selectedKm = if (picked) null else s.km },
+                ) {
                     Text(KmSplits.label(s), style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.width(64.dp))
                     // A longer bar is a faster kilometre.
                     Box(modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Palette.hairline)) {
