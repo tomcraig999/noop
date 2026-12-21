@@ -32,7 +32,17 @@ internal class FaceCamera(
     private val onFrame: (mean: FrameMean, timeMs: Double) -> Unit,
     private val onPicture: (Bitmap) -> Unit,
     private val onFailure: (String) -> Unit,
+    /** Ask for a fixed daylight colour balance, so colour can be compared between scans. */
+    private val fixedColour: Boolean = false,
+    /** Looked up for every frame while [collectSkin] is set, so a new scan can swap in a fresh one. */
+    private val skin: (() -> SkinAccumulator)? = null,
 ) {
+    @Volatile var collectSkin = false
+
+    /** Whether the camera took the fixed colour balance. False until the camera has opened. */
+    @Volatile var colourFixed = false
+        private set
+
     private val thread = HandlerThread("face-scan").apply { start() }
     private val handler = Handler(thread.looper)
     private var device: CameraDevice? = null
@@ -66,6 +76,8 @@ internal class FaceCamera(
                     onFailure("The front camera offers no picture format the scan can read.")
                     return@post
                 }
+                val balances = traits.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: IntArray(0)
+                colourFixed = fixedColour && CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT in balances
                 val rate = pickRate(traits.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES))
                 val made = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
                 reader = made
@@ -103,6 +115,7 @@ internal class FaceCamera(
             builder.addTarget(surface)
             builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             if (rate != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, rate)
+            if (colourFixed) builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT)
             request = builder
             camera.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(configured: CameraCaptureSession) {
@@ -139,6 +152,9 @@ internal class FaceCamera(
                 image.width, image.height, turn,
             ) ?: return
             onFrame(mean, image.timestamp / 1_000_000.0)
+            if (collectSkin) {
+                skin?.invoke()?.add(y, u, v, planes[0].rowStride, planes[1].rowStride, planes[1].pixelStride, image.width, image.height, turn)
+            }
             if (frames++ % PICTURE_EVERY == 0) {
                 val step = (minOf(image.width, image.height) / PICTURE_SHORT_SIDE).coerceAtLeast(1)
                 FacePreview.picture(
@@ -160,7 +176,7 @@ internal class FaceCamera(
             val active = session ?: return@post
             runCatching {
                 builder.set(CaptureRequest.CONTROL_AE_LOCK, true)
-                builder.set(CaptureRequest.CONTROL_AWB_LOCK, true)
+                if (!colourFixed) builder.set(CaptureRequest.CONTROL_AWB_LOCK, true)
                 active.setRepeatingRequest(builder.build(), null, handler)
             }
         }

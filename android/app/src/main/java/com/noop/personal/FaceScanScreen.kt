@@ -1,11 +1,16 @@
 package com.noop.personal
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.Window
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,11 +21,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
@@ -40,6 +48,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import com.noop.analytics.LabMarkerCategory
 import com.noop.ui.AppViewModel
@@ -60,18 +71,27 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 // Face scan: half a minute of the front camera, read on the phone. It gives a heart rate, which is
-// checked against the strap's own, a rough breathing rate, and a blood-pressure figure that starts
-// from the wearer's cuff readings. No frame is saved and nothing leaves the phone.
+// checked against the strap's own, a rough breathing rate, the strength and shape of the pulse, and
+// a blood-pressure figure that starts from the wearer's cuff readings. In dim-room mode the screen
+// is the lamp and skin colour is read too. No frame is saved and nothing leaves the phone.
 //
 // Plain English literals on purpose, as on the other fork screens. The numbers and sentences come
-// from FaceScanMath and FaceBp, which are unit-tested; the camera half below has not been run on a
-// phone by its author.
+// from FaceScanMath, FaceSkin and FaceBp, which are unit-tested. The camera half has been run on the
+// wearer's phone in normal light; dim-room mode has not been run by its author.
 
 private const val SETTLE_SECONDS = 3.0
 private const val MEASURE_SECONDS = 30.0
 private const val CAMERA_START_SECONDS = 6.0
 private const val MIN_STRAP_SAMPLES = 10
 private const val HISTORY_ROWS = 6
+
+// Dim-room mode, before measuring: the white screen lights the face while exposure settles and is
+// then held; the screen goes dark for a second to see how much light the room adds; then white again.
+private const val DIM_HOLD_AT = 2.5
+private const val DIM_DARK_UNTIL = 3.5
+private const val DIM_DARK_READ_FROM = 3.0
+private const val DIM_SETTLE_SECONDS = 4.5
+private const val DIM_LIT_READ_SECONDS = 1.0
 
 private enum class ScanPhase { IDLE, SCANNING, WORKING, RESULT }
 
@@ -82,6 +102,9 @@ private class ScanOutcome(
     val estimate: BpEstimate?,
     val cuffReadings: Int,
     val kept: Boolean,
+    val dimRoom: Boolean,
+    val skin: SkinReading?,
+    val skinNote: String?,
 )
 
 /** Collects the face's average colour from the camera thread while a scan is measuring. */
@@ -92,6 +115,7 @@ private class ScanSession {
     @Volatile var frames = 0
     @Volatile var failure: String? = null
     @Volatile var camera: FaceCamera? = null
+    @Volatile var skin = SkinAccumulator()
 
     fun reset() {
         synchronized(samples) { samples.clear() }
@@ -99,6 +123,7 @@ private class ScanSession {
         latest = null
         frames = 0
         failure = null
+        skin = SkinAccumulator()
     }
 
     fun onFrame(mean: FrameMean, timeMs: Double) {
@@ -118,6 +143,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
     val session = remember { ScanSession() }
     val zone = remember { ZoneId.systemDefault() }
     val use24Hour = remember { ClockPrefs.uses24Hour(context) }
+    val recentDays by viewModel.recentDays.collectAsState()
 
     var allowed by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -128,12 +154,15 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
     // Raised on every start and every cancel. The scan below is keyed on it, not on the phase, so the
     // phase can move from scanning to working to result without restarting the scan that moves it.
     var run by remember { mutableStateOf(0) }
+    var dimRoom by remember { mutableStateOf(store.dimRoom) }
+    var lampOn by remember { mutableStateOf(true) }
     var elapsed by remember { mutableStateOf(0.0) }
     var hint by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<ScanOutcome?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     var scans by remember { mutableStateOf(store.scans()) }
     var cuff by remember { mutableStateOf<List<CuffPoint>>(emptyList()) }
+    var journalYes by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
 
     LaunchedEffect(Unit) {
         cuff = runCatching {
@@ -142,6 +171,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                     .map { CuffPoint(it.takenAt, it.systolic, it.diastolic, it.pulse) }
             }
         }.getOrDefault(emptyList())
+        journalYes = runCatching { PersonalData.journalAnswers(viewModel.repo).yes }.getOrDefault(emptyMap())
     }
 
     DisposableEffect(phase) {
@@ -151,10 +181,17 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
 
     LaunchedEffect(run) {
         if (phase != ScanPhase.SCANNING) return@LaunchedEffect
+        val dim = dimRoom
+        val settle = if (dim) DIM_SETTLE_SECONDS else SETTLE_SECONDS
+        // The camera looks the session's skin collector up for every frame, so replacing it here is safe.
         session.reset()
         failure = null
+        lampOn = true
         val strap = ArrayList<Int>()
+        val dark = ArrayList<Double>()
+        val lit = ArrayList<Double>()
         val started = SystemClock.elapsedRealtime()
+        var held = false
         var measuring = false
         var lastStrapAt = -1.0
         while (true) {
@@ -167,9 +204,22 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                 phase = ScanPhase.IDLE
                 return@LaunchedEffect
             }
-            if (!measuring && now >= SETTLE_SECONDS) {
-                session.camera?.holdExposure()
+            if (dim) {
+                if (!held && now >= DIM_HOLD_AT) {
+                    session.camera?.holdExposure()
+                    held = true
+                }
+                lampOn = now < DIM_HOLD_AT || now >= DIM_DARK_UNTIL
+                val brightness = session.latest?.brightness
+                if (brightness != null) {
+                    if (now >= DIM_DARK_READ_FROM && now < DIM_DARK_UNTIL) dark.add(brightness)
+                    if (now >= settle && now < settle + DIM_LIT_READ_SECONDS) lit.add(brightness)
+                }
+            }
+            if (!measuring && now >= settle) {
+                if (!dim) session.camera?.holdExposure()
                 session.recording = true
+                session.camera?.collectSkin = dim
                 measuring = true
             }
             if (measuring && now - lastStrapAt >= 1.0) {
@@ -178,18 +228,32 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                 val bpm = viewModel.bpm.value
                 if (live.bonded && live.worn && bpm != null && bpm >= 30) strap.add(bpm)
             }
-            if (now >= SETTLE_SECONDS + MEASURE_SECONDS) break
-            delay(200)
+            if (now >= settle + MEASURE_SECONDS) break
+            delay(100)
         }
         session.recording = false
+        session.camera?.collectSkin = false
+        // Read from the camera before the scanning view, and the camera with it, goes away.
+        val colourFixed = session.camera?.colourFixed == true
         phase = ScanPhase.WORKING
         val samples = session.taken()
+        val accumulator = session.skin
         val reading = withContext(Dispatchers.Default) { FaceScanMath.analyse(samples) }
         val strapHeartRate = if (strap.size >= MIN_STRAP_SAMPLES) strap.average() else null
         val heartRate = reading.heartRate
         val nowSeconds = System.currentTimeMillis() / 1000
+
+        var skin: SkinReading? = null
+        var skinNote: String? = null
+        if (dim) {
+            val roomShare = if (dark.isEmpty() || lit.isEmpty()) null else RoomLight.share(dark.average(), lit.average())
+            val measured = withContext(Dispatchers.Default) { accumulator.reading() }
+            skinNote = FaceScanText.noSkin(colourFixed, roomShare, measured != null)
+            if (skinNote == null) skin = measured
+        }
+
         val result = if (heartRate == null) {
-            ScanOutcome(reading, StrapCheck.UNCHECKED, strapHeartRate?.roundToInt(), null, cuff.size, kept = false)
+            ScanOutcome(reading, StrapCheck.UNCHECKED, strapHeartRate?.roundToInt(), null, cuff.size, kept = false, dimRoom = dim, skin = null, skinNote = null)
         } else {
             val check = FaceBp.check(heartRate, strapHeartRate)
             val basis = FaceBp.basis(cuff, nowSeconds)
@@ -214,14 +278,30 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                         basisDiastolic = estimate?.basis?.diastolic,
                         basisPulse = estimate?.basis?.pulse,
                         method = estimate?.method ?: BpMethod.CUFF_ONLY,
+                        strength = reading.pulseStrength,
+                        redness = skin?.redness,
+                        yellowness = skin?.yellowness,
+                        evenness = skin?.evenness,
+                        shine = skin?.shine,
+                        dimRoom = dim,
                     ),
                 )
                 scans = store.scans()
             }
-            ScanOutcome(reading, check, strapHeartRate?.roundToInt(), estimate, cuff.size, kept)
+            ScanOutcome(reading, check, strapHeartRate?.roundToInt(), estimate, cuff.size, kept, dim, skin, skinNote)
         }
         outcome = result
         phase = ScanPhase.RESULT
+    }
+
+    val start = {
+        store.dimRoom = dimRoom
+        phase = ScanPhase.SCANNING
+        run++
+    }
+    val cancel = {
+        phase = ScanPhase.IDLE
+        run++
     }
 
     ScreenScaffold(title = "Face scan", subtitle = "A camera reading, for interest") {
@@ -230,45 +310,47 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                 ScanPhase.IDLE -> IntroCard(
                     allowed = allowed,
                     failure = failure,
+                    dimRoom = dimRoom,
+                    onDimRoom = { dimRoom = it },
                     onAllow = { askCamera.launch(Manifest.permission.CAMERA) },
-                    onStart = {
-                        phase = ScanPhase.SCANNING
-                        run++
-                    },
+                    onStart = { start() },
                 )
-                ScanPhase.SCANNING -> ScanningCard(
-                    session = session,
-                    elapsed = elapsed,
-                    hint = hint,
-                    onCancel = {
-                        phase = ScanPhase.IDLE
-                        run++
-                    },
-                )
+                ScanPhase.SCANNING -> if (dimRoom) {
+                    DimRoomScan(session = session, elapsed = elapsed, lampOn = lampOn, hint = hint, onCancel = { cancel() })
+                } else {
+                    ScanningCard(session = session, elapsed = elapsed, hint = hint, onCancel = { cancel() })
+                }
                 ScanPhase.WORKING -> NoopCard {
                     Text("Reading the recording", style = NoopType.headline, color = Palette.textPrimary)
                 }
                 ScanPhase.RESULT -> outcome?.let {
-                    ResultCard(
-                        outcome = it,
-                        onAgain = {
-                            phase = ScanPhase.SCANNING
-                            run++
-                        },
-                        onOpenBloodPressure = onOpenBloodPressure,
-                    )
+                    ResultCard(outcome = it, onAgain = { start() }, onOpenBloodPressure = onOpenBloodPressure)
                 }
             }
             if (phase != ScanPhase.SCANNING) {
+                BaselineCard(FaceBaseline.lines(scans))
                 AccuracyCard(FaceBp.accuracy(FaceBp.pairs(scans, cuff)))
-                HistoryCard(scans = scans, zone = zone, use24Hour = use24Hour)
+                HistoryCard(
+                    scans = scans,
+                    zone = zone,
+                    use24Hour = use24Hour,
+                    nights = remember(recentDays) { PersonalData.nightMetrics(recentDays) },
+                    journalYes = journalYes,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun IntroCard(allowed: Boolean, failure: String?, onAllow: () -> Unit, onStart: () -> Unit) {
+private fun IntroCard(
+    allowed: Boolean,
+    failure: String?,
+    dimRoom: Boolean,
+    onDimRoom: (Boolean) -> Unit,
+    onAllow: () -> Unit,
+    onStart: () -> Unit,
+) {
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             PersonalCardLabel("How it works")
@@ -287,8 +369,16 @@ private fun IntroCard(allowed: Boolean, failure: String?, onAllow: () -> Unit, o
                 style = NoopType.subhead,
                 color = Palette.textSecondary,
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                PersonalChip("Normal light", selected = !dimRoom, modifier = Modifier.weight(1f)) { onDimRoom(false) }
+                PersonalChip("Dim room", selected = dimRoom, modifier = Modifier.weight(1f)) { onDimRoom(true) }
+            }
             Text(
-                "Sit still in even light with the phone resting on something at face height.",
+                if (dimRoom) {
+                    "Adds skin colour. Darken the room: the screen turns white at full brightness and lights your face, and goes dark for a second to check the room. Hold the phone about a forearm away. Scan at about the same time each day so the figures can be compared."
+                } else {
+                    "Sit still in even light with the phone resting on something at face height. Skin colour is not measured in this mode, because the light differs from day to day."
+                },
                 style = NoopType.subhead,
                 color = Palette.textSecondary,
             )
@@ -320,45 +410,122 @@ private fun ScanningCard(session: ScanSession, elapsed: Double, hint: String?, o
                 style = NoopType.subhead,
                 color = if (hint == null) Palette.textSecondary else Palette.statusWarning,
             )
-            // 3:4, the camera's own upright shape, so the oval drawn here is the region that is read.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(16.dp)),
-            ) {
-                CameraPicture(session = session, modifier = Modifier.fillMaxSize())
-                val scrim = Palette.surfaceBase.copy(alpha = 0.55f)
-                val ring = Palette.hairlineStrong
-                val done = Palette.accent
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val oval = Rect(
-                        left = size.width * (0.5f - FaceRegion.GUIDE_HALF_WIDTH.toFloat()),
-                        top = size.height * (0.5f - FaceRegion.GUIDE_HALF_HEIGHT.toFloat()),
-                        right = size.width * (0.5f + FaceRegion.GUIDE_HALF_WIDTH.toFloat()),
-                        bottom = size.height * (0.5f + FaceRegion.GUIDE_HALF_HEIGHT.toFloat()),
-                    )
-                    val outside = Path().apply {
-                        fillType = PathFillType.EvenOdd
-                        addRect(Rect(Offset.Zero, Size(size.width, size.height)))
-                        addOval(oval)
-                    }
-                    drawPath(outside, scrim)
-                    val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                    drawOval(ring, topLeft = oval.topLeft, size = oval.size, style = stroke)
-                    if (progress > 0f) {
-                        drawArc(done, startAngle = -90f, sweepAngle = 360f * progress, useCenter = false, topLeft = oval.topLeft, size = oval.size, style = stroke)
-                    }
-                }
-            }
+            CameraWithOval(
+                session = session,
+                fixedColour = false,
+                progress = progress,
+                scrim = Palette.surfaceBase.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            )
             NoopButton(text = "Cancel", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onCancel)
+        }
+    }
+}
+
+/**
+ * The dim-room scan fills the screen, because here the screen is the lamp: the more of it that is
+ * white, the more evenly the face is lit. White and black are literal colours for that reason; they
+ * are light and its absence, not styling.
+ */
+@Composable
+private fun DimRoomScan(session: ScanSession, elapsed: Double, lampOn: Boolean, hint: String?, onCancel: () -> Unit) {
+    val measuring = elapsed >= DIM_SETTLE_SECONDS
+    val progress = ((elapsed - DIM_SETTLE_SECONDS) / MEASURE_SECONDS).coerceIn(0.0, 1.0).toFloat()
+    val left = (DIM_SETTLE_SECONDS + MEASURE_SECONDS - elapsed).coerceAtLeast(0.0).roundToInt()
+    val lamp = if (lampOn) Color.White else Color.Black
+    val ink = if (lampOn) Color.Black else Color.White
+    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        FullBrightness()
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            modifier = Modifier.fillMaxSize().background(lamp).padding(24.dp),
+        ) {
+            Text(
+                when {
+                    !lampOn -> "Checking the room's light"
+                    measuring -> "Hold still. $left seconds left."
+                    else -> "Line your face up in the oval"
+                },
+                style = NoopType.headline,
+                color = ink,
+            )
+            CameraWithOval(
+                session = session,
+                fixedColour = true,
+                progress = progress,
+                scrim = lamp,
+                modifier = Modifier.fillMaxWidth(0.6f),
+            )
+            Text(hint ?: "The picture looks usable.", style = NoopType.subhead, color = ink)
+            NoopButton(text = "Cancel", kind = NoopButtonKind.Secondary, onClick = onCancel)
+        }
+    }
+}
+
+/** Turns the screen to full brightness while it is shown, for this window and the one behind it. */
+@Composable
+private fun FullBrightness() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        val windows = listOfNotNull((view.parent as? DialogWindowProvider)?.window, activityWindow(context))
+        for (window in windows) setBrightness(window, WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL)
+        view.keepScreenOn = true
+        onDispose {
+            for (window in windows) setBrightness(window, WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        }
+    }
+}
+
+private fun setBrightness(window: Window, level: Float) {
+    runCatching { window.attributes = window.attributes.apply { screenBrightness = level } }
+}
+
+private fun activityWindow(context: Context): Window? {
+    var current: Context? = context
+    while (current is ContextWrapper) {
+        if (current is Activity) return current.window
+        current = current.baseContext
+    }
+    return null
+}
+
+/**
+ * The camera's picture in its own upright 3:4 shape with the oval over it, so the oval drawn here is
+ * the region that is read. Everything outside the oval is covered by [scrim].
+ */
+@Composable
+private fun CameraWithOval(session: ScanSession, fixedColour: Boolean, progress: Float, scrim: Color, modifier: Modifier) {
+    Box(modifier = modifier.aspectRatio(3f / 4f).clip(RoundedCornerShape(16.dp))) {
+        CameraPicture(session = session, fixedColour = fixedColour, modifier = Modifier.fillMaxSize())
+        val ring = Palette.hairlineStrong
+        val done = Palette.accent
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val oval = Rect(
+                left = size.width * (0.5f - FaceRegion.GUIDE_HALF_WIDTH.toFloat()),
+                top = size.height * (0.5f - FaceRegion.GUIDE_HALF_HEIGHT.toFloat()),
+                right = size.width * (0.5f + FaceRegion.GUIDE_HALF_WIDTH.toFloat()),
+                bottom = size.height * (0.5f + FaceRegion.GUIDE_HALF_HEIGHT.toFloat()),
+            )
+            val outside = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(Offset.Zero, Size(size.width, size.height)))
+                addOval(oval)
+            }
+            drawPath(outside, scrim)
+            val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+            drawOval(ring, topLeft = oval.topLeft, size = oval.size, style = stroke)
+            if (progress > 0f) {
+                drawArc(done, startAngle = -90f, sweepAngle = 360f * progress, useCenter = false, topLeft = oval.topLeft, size = oval.size, style = stroke)
+            }
         }
     }
 }
 
 /** The camera's picture, mirrored, drawn from the same frames that are being read. */
 @Composable
-private fun CameraPicture(session: ScanSession, modifier: Modifier) {
+private fun CameraPicture(session: ScanSession, fixedColour: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     var picture by remember { mutableStateOf<Bitmap?>(null) }
     DisposableEffect(Unit) {
@@ -367,6 +534,8 @@ private fun CameraPicture(session: ScanSession, modifier: Modifier) {
             onFrame = { mean, timeMs -> session.onFrame(mean, timeMs) },
             onPicture = { picture = it },
             onFailure = { session.failure = it },
+            fixedColour = fixedColour,
+            skin = { session.skin },
         )
         session.camera = camera
         camera.open()
@@ -421,6 +590,25 @@ private fun ResultCard(outcome: ScanOutcome, onAgain: () -> Unit, onOpenBloodPre
                     } else {
                         Text(FaceScanText.noBasis(outcome.cuffReadings), style = NoopType.subhead, color = Palette.textSecondary)
                     }
+                    reading.pulseStrength?.let {
+                        Figure(label = "Pulse strength", value = String.format(Locale.US, "%.1f", it), unit = "")
+                    }
+                    reading.riseFraction?.let {
+                        Figure(label = "Pulse rise, share of each beat", value = "${(it * 100).roundToInt()}", unit = "%")
+                    }
+                    val skin = outcome.skin
+                    if (skin != null) {
+                        Figure(label = "Skin redness", value = String.format(Locale.US, "%.1f", skin.redness), unit = "")
+                        Figure(label = "Skin yellowness", value = String.format(Locale.US, "%.1f", skin.yellowness), unit = "")
+                        Figure(label = "Blotchiness", value = String.format(Locale.US, "%.1f", skin.evenness), unit = "")
+                        Figure(label = "Shine", value = String.format(Locale.US, "%.1f", skin.shine), unit = "%")
+                        Text(
+                            "These figures mean something only against your own earlier scans, shown below.",
+                            style = NoopType.caption,
+                            color = Palette.textTertiary,
+                        )
+                    }
+                    outcome.skinNote?.let { Text(it, style = NoopType.subhead, color = Palette.statusWarning) }
                 }
                 Text(
                     "Signal ${(reading.quality * 100).roundToInt()} of 100. ${(reading.framesPerSecond).roundToInt()} frames a second.",
@@ -448,6 +636,29 @@ private fun Figure(label: String, value: String, unit: String) {
 }
 
 @Composable
+private fun BaselineCard(lines: List<BaselineLine>) {
+    if (lines.isEmpty()) return
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Latest scan against your usual")
+            for (line in lines) {
+                val flagged = line.status == BaselineStatus.HIGHER || line.status == BaselineStatus.LOWER
+                Text(
+                    FaceBaseline.text(line),
+                    style = NoopType.subhead,
+                    color = if (flagged) Palette.statusWarning else Palette.textPrimary,
+                )
+            }
+            Text(
+                "Your usual is the middle of your last ${FaceBaseline.WINDOW} scans that have the figure. A figure is marked only when it is outside the range those scans covered.",
+                style = NoopType.caption,
+                color = Palette.textTertiary,
+            )
+        }
+    }
+}
+
+@Composable
 private fun AccuracyCard(accuracy: ScanAccuracy?) {
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -460,23 +671,36 @@ private fun AccuracyCard(accuracy: ScanAccuracy?) {
 }
 
 @Composable
-private fun HistoryCard(scans: List<StoredScan>, zone: ZoneId, use24Hour: Boolean) {
+private fun HistoryCard(
+    scans: List<StoredScan>,
+    zone: ZoneId,
+    use24Hour: Boolean,
+    nights: Map<String, NightMetric>,
+    journalYes: Map<String, Set<String>>,
+) {
     if (scans.isEmpty()) return
     val formatter = remember(use24Hour) {
         DateTimeFormatter.ofPattern(if (use24Hour) "d MMM HH:mm" else "d MMM h:mm a", Locale.getDefault())
     }
     NoopCard {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             PersonalCardLabel("Recent scans")
             for (scan in scans.takeLast(HISTORY_ROWS).reversed()) {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        formatter.format(Instant.ofEpochSecond(scan.at).atZone(zone)),
-                        style = NoopType.subhead,
-                        color = Palette.textSecondary,
-                    )
-                    val pressure = if (scan.systolic != null && scan.diastolic != null) "  ${scan.systolic}/${scan.diastolic} est." else ""
-                    Text("${scan.heartRate} bpm$pressure", style = NoopType.subhead, color = Palette.textPrimary)
+                val moment = Instant.ofEpochSecond(scan.at).atZone(zone)
+                val day = moment.toLocalDate().toString()
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(formatter.format(moment), style = NoopType.subhead, color = Palette.textSecondary)
+                        val pressure = if (scan.systolic != null && scan.diastolic != null) "  ${scan.systolic}/${scan.diastolic} est." else ""
+                        Text("${scan.heartRate} bpm$pressure", style = NoopType.subhead, color = Palette.textPrimary)
+                    }
+                    val skin = if (scan.redness != null && scan.yellowness != null) {
+                        String.format(Locale.US, "Redness %.1f · yellowness %.1f", scan.redness, scan.yellowness)
+                    } else {
+                        null
+                    }
+                    val note = listOfNotNull(skin, FaceDay.note(day, nights[day], journalYes).takeIf { it.isNotEmpty() }).joinToString(" · ")
+                    if (note.isNotEmpty()) Text(note, style = NoopType.caption, color = Palette.textTertiary)
                 }
             }
         }

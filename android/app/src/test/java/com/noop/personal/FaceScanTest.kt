@@ -32,6 +32,8 @@ class FaceScanTest {
         noise: Double = 0.15,
         flickerHz: Double = 0.0,
         seed: Long = 7,
+        amplitude: Double = 0.004,
+        rateSwing: Double = 0.05,
     ): List<RgbSample> {
         val random = Random(seed)
         val out = ArrayList<RgbSample>()
@@ -40,12 +42,12 @@ class FaceScanTest {
         var last = 0.0
         while (t <= seconds) {
             val breath = sin(2 * PI * breathsPerMinute / 60.0 * t)
-            if (heartRate != null) phase += 2 * PI * heartRate / 60.0 * (1 + 0.05 * breath) * (t - last)
+            if (heartRate != null) phase += 2 * PI * heartRate / 60.0 * (1 + rateSwing * breath) * (t - last)
             last = t
             val beat = if (heartRate == null) 0.0 else (sin(phase) + 0.35 * sin(2 * phase + 0.9)) * (1 + 0.3 * breath)
             val light = 1 + 0.03 * sin(2 * PI * 0.23 * t) + 0.01 * t / seconds +
                 (if (flickerHz > 0) 0.02 * sin(2 * PI * flickerHz * t) else 0.0)
-            val pulse = 0.004 * beat
+            val pulse = amplitude * beat
             out.add(
                 RgbSample(
                     tMs = t * 1000,
@@ -121,6 +123,185 @@ class FaceScanTest {
         val rise = FaceScanMath.analyse(recording(66.0, noise = 0.02)).riseFraction
         assertNotNull(rise)
         assertTrue("rise share $rise", rise!! > 0.15 && rise < 0.85)
+    }
+
+    @Test
+    fun pulseStrengthFollowsTheSizeOfTheColourChange() {
+        fun strength(amplitude: Double, noise: Double, seed: Long = 7) =
+            FaceScanMath.analyse(recording(64.0, amplitude = amplitude, noise = noise, seed = seed)).pulseStrength!!
+        // Doubling the injected colour change doubles the figure, three times over.
+        val steps = listOf(0.003, 0.006, 0.012, 0.024).map { strength(it, noise = 0.03) }
+        for (i in 1 until steps.size) assertEquals("step $i", 2.0, steps[i] / steps[i - 1], 0.2)
+        // Heavy camera noise inflates it, by up to about a fifth here. That is why the baseline does not
+        // flag a pulse strength within 30 percent of the usual.
+        val clean = strength(0.006, noise = 0.02)
+        for (seed in 1L..4L) {
+            val noisy = strength(0.006, noise = 0.15, seed = seed)
+            assertTrue("seed $seed read $noisy against $clean", noisy >= clean * 0.9 && noisy <= clean * 1.28)
+        }
+    }
+
+    // --- skin colour ----------------------------------------------------------------------------
+
+    /** A 640 by 480 frame coloured by a function of the pixel. */
+    private fun skinFrame(colour: (col: Int, row: Int) -> Triple<Int, Int, Int>): Frame {
+        val width = 640
+        val height = 480
+        val y = ByteBuffer.allocate(width * height)
+        val u = ByteBuffer.allocate(width / 2 * (height / 2))
+        val v = ByteBuffer.allocate(width / 2 * (height / 2))
+        for (row in 0 until height) for (col in 0 until width) {
+            val c = colour(col, row)
+            y.put(row * width + col, c.first.toByte())
+            u.put((row / 2) * (width / 2) + col / 2, c.second.toByte())
+            v.put((row / 2) * (width / 2) + col / 2, c.third.toByte())
+        }
+        return Frame(y, u, v, width, height)
+    }
+
+    private fun skin(turn: Int = 0, colour: (col: Int, row: Int) -> Triple<Int, Int, Int>): SkinReading? {
+        val f = skinFrame(colour)
+        val accumulator = SkinAccumulator()
+        repeat(3) { accumulator.add(f.y, f.u, f.v, f.width, f.width / 2, 1, f.width, f.height, turn) }
+        return accumulator.reading()
+    }
+
+    private val plainSkin = Triple(150, 112, 150)
+
+    @Test
+    fun evenSkinReadsAsEvenAndWithoutShine() {
+        for (turn in listOf(0, 90, 180, 270)) {
+            val reading = skin(turn) { _, _ -> plainSkin }!!
+            assertEquals(0.0, reading.evenness, 0.01)
+            assertEquals(0.0, reading.shine, 0.0)
+            assertTrue("redness ${reading.redness}", reading.redness > 5)
+            assertEquals(SkinAccumulator.AREAS, reading.areas)
+        }
+    }
+
+    @Test
+    fun rednessAndYellownessFollowTheInjectedColour() {
+        val base = skin { _, _ -> plainSkin }!!
+        val redder = skin { _, _ -> Triple(150, 112, 158) }!!
+        val reddest = skin { _, _ -> Triple(150, 112, 166) }!!
+        assertTrue(redder.redness > base.redness + 2 && reddest.redness > redder.redness + 2)
+        val yellower = skin { _, _ -> Triple(150, 102, 150) }!!
+        assertTrue(yellower.yellowness > base.yellowness + 3)
+        // A paler face, with less colour in it, reads lower on both.
+        val paler = skin { _, _ -> Triple(150, 122, 138) }!!
+        assertTrue(paler.redness < base.redness - 2 && paler.yellowness < base.yellowness - 2)
+    }
+
+    @Test
+    fun brightnessAloneDoesNotMoveTheColourFigures() {
+        val dim = SkinColour.atFixedBrightness(0.20, 0.12, 0.09)!!
+        val bright = SkinColour.atFixedBrightness(0.60, 0.36, 0.27)!!
+        assertEquals(dim.first, bright.first, 1e-9)
+        assertEquals(dim.second, bright.second, 1e-9)
+        val grey = SkinColour.atFixedBrightness(0.3, 0.3, 0.3)!!
+        assertEquals(0.0, grey.first, 0.1)
+        assertEquals(0.0, grey.second, 0.1)
+        assertNull(SkinColour.atFixedBrightness(0.0, 0.0, 0.0))
+    }
+
+    @Test
+    fun blotchesRaiseEvennessAndReflectionsRaiseShine() {
+        // Redder on the picture's left half only.
+        val blotchy = skin { col, _ -> if (col < 320) Triple(150, 112, 162) else plainSkin }!!
+        assertTrue("evenness ${blotchy.evenness}", blotchy.evenness > 1.0)
+        // One pixel in ten blown out to white, in a regular pattern.
+        val shiny = skin { col, row -> if ((col / 3 + row / 3) % 10 == 0) Triple(255, 128, 128) else plainSkin }!!
+        assertEquals(10.0, shiny.shine, 4.0)
+        assertEquals(0.0, shiny.evenness, 0.3)
+        assertEquals(skin { _, _ -> plainSkin }!!.redness, shiny.redness, 0.5)
+    }
+
+    @Test
+    fun tooLittleSkinGivesNoColour() {
+        assertNull(skin { _, _ -> Triple(20, 128, 128) })
+        // Only the right half of the picture holds a face.
+        assertNull(skin { col, _ -> if (col < 330) Triple(20, 128, 128) else plainSkin })
+    }
+
+    @Test
+    fun areasCoverForeheadAndCheeksOnly() {
+        assertEquals(0, SkinAccumulator.area(-0.44, -0.79))
+        assertEquals(17, SkinAccumulator.area(0.44, -0.49))
+        assertEquals(18, SkinAccumulator.area(-0.31, 0.03))
+        assertEquals(27, SkinAccumulator.area(0.31, 0.03))
+        assertEquals(35, SkinAccumulator.area(0.67, 0.37))
+        assertEquals(-1, SkinAccumulator.area(0.0, -0.25)) // between the eyes
+        assertEquals(-1, SkinAccumulator.area(0.0, 0.2)) // the nose
+        assertEquals(-1, SkinAccumulator.area(0.0, 0.55)) // the mouth
+        assertEquals(-1, SkinAccumulator.area(0.9, 0.2))
+    }
+
+    @Test
+    fun roomLightShareComesFromDarkAndLitBrightness() {
+        assertTrue(RoomLight.share(20.0, 150.0)!! < 0.05)
+        assertEquals(1.0, RoomLight.share(150.0, 150.0)!!, 0.0)
+        assertTrue(RoomLight.share(110.0, 150.0)!! > RoomLight.MAX_SHARE)
+        assertNull(RoomLight.share(0.0, 0.0))
+    }
+
+    // --- against the usual -------------------------------------------------------------------------
+
+    @Test
+    fun aMeasureIsFlaggedOnlyOutsideItsUsualRange() {
+        val usual = listOf(11.8, 12.4, 12.0, 12.6, 12.1, 12.3, 11.9, 12.2)
+        assertEquals(BaselineStatus.BUILDING, FaceBaseline.compare(FaceMeasure.REDNESS, 14.0, usual.take(6)).status)
+        assertEquals(BaselineStatus.USUAL, FaceBaseline.compare(FaceMeasure.REDNESS, 12.9, usual).status)
+        assertEquals(BaselineStatus.HIGHER, FaceBaseline.compare(FaceMeasure.REDNESS, 14.0, usual).status)
+        assertEquals(BaselineStatus.LOWER, FaceBaseline.compare(FaceMeasure.REDNESS, 10.5, usual).status)
+        // Identical earlier scans leave no spread, so the measure's own floor decides.
+        val flat = List(8) { 60.0 }
+        assertEquals(BaselineStatus.USUAL, FaceBaseline.compare(FaceMeasure.HEART_RATE, 63.0, flat).status)
+        assertEquals(BaselineStatus.HIGHER, FaceBaseline.compare(FaceMeasure.HEART_RATE, 65.0, flat).status)
+        assertEquals(BaselineStatus.USUAL, FaceBaseline.compare(FaceMeasure.STRENGTH, 5.1, List(8) { 4.0 }).status)
+        assertEquals(BaselineStatus.LOWER, FaceBaseline.compare(FaceMeasure.STRENGTH, 2.7, List(8) { 4.0 }).status)
+    }
+
+    @Test
+    fun baselineLinesAndTheirWording() {
+        val earlier = (0 until 8).map { scan(now + it * 86_400L, 60 + it % 2, 104, 70).copy(redness = 12.0 + 0.1 * it, strength = 4.0) }
+        val latest = scan(now + 9 * 86_400L, 61, 104, 70).copy(redness = 15.0, strength = 4.1)
+        val lines = FaceBaseline.lines(earlier + latest).associateBy { it.measure }
+        assertEquals(BaselineStatus.HIGHER, lines.getValue(FaceMeasure.REDNESS).status)
+        assertEquals(BaselineStatus.USUAL, lines.getValue(FaceMeasure.STRENGTH).status)
+        assertNull(lines[FaceMeasure.SHINE])
+        assertEquals(
+            "Redness 15.0, usual 12.4 (11.4 to 13.4). Higher than your usual.",
+            FaceBaseline.text(lines.getValue(FaceMeasure.REDNESS)),
+        )
+        assertEquals(
+            "Heart rate 62 bpm. 2 of 7 earlier scans towards your usual.",
+            FaceBaseline.text(FaceBaseline.compare(FaceMeasure.HEART_RATE, 62.0, listOf(60.0, 61.0))),
+        )
+        assertEquals(emptyList<BaselineLine>(), FaceBaseline.lines(emptyList()))
+    }
+
+    @Test
+    fun historyNoteNamesTheNightAndTheDayBefore() {
+        val yes = mapOf(
+            "Did you drink any alcohol?" to setOf("2026-12-12"),
+            "Did you use a sauna?" to setOf("2026-12-12", "2026-12-15"),
+            "Did you feel sick or ill?" to setOf("2026-11-28"),
+        )
+        assertEquals(
+            "Recovery 7 · HRV 30 · resting 58 · alcohol the day before · sauna the day before",
+            FaceDay.note("2026-12-12", NightMetric(29.5, 58.0, 392.0, 95.0, 7.1), yes),
+        )
+        assertEquals("felt ill", FaceDay.note("2026-11-28", null, yes))
+        assertEquals("", FaceDay.note("2026-12-20", null, yes))
+    }
+
+    @Test
+    fun reasonsForNoSkinFigures() {
+        assertTrue(FaceScanText.noSkin(colourFixed = false, roomShare = 0.1, measured = true)!!.contains("colour balance"))
+        assertTrue(FaceScanText.noSkin(colourFixed = true, roomShare = null, measured = true)!!.contains("couldn't be checked"))
+        assertTrue(FaceScanText.noSkin(colourFixed = true, roomShare = 0.6, measured = true)!!.contains("about 60%"))
+        assertTrue(FaceScanText.noSkin(colourFixed = true, roomShare = 0.1, measured = false)!!.contains("Fill the oval"))
+        assertNull(FaceScanText.noSkin(colourFixed = true, roomShare = 0.1, measured = true))
     }
 
     // --- the camera frame ---------------------------------------------------------------------
@@ -307,7 +488,11 @@ class FaceScanTest {
 
     @Test
     fun scansSurviveStorage() {
-        val scans = listOf(scan(now, 62, 105, 71), scan(now + 60, 58, null, null, rise = null).copy(strapHeartRate = null, breathing = null))
+        val scans = listOf(
+            scan(now, 62, 105, 71),
+            scan(now + 60, 58, null, null, rise = null).copy(strapHeartRate = null, breathing = null),
+            scan(now + 120, 61, 104, 70).copy(strength = 4.2, redness = 12.4, yellowness = 16.1, evenness = 0.8, shine = 2.5, dimRoom = true),
+        )
         assertEquals(scans, FaceScanCodec.decode(FaceScanCodec.encode(scans)))
         assertEquals(emptyList<StoredScan>(), FaceScanCodec.decode("not json"))
         assertEquals(emptyList<StoredScan>(), FaceScanCodec.decode(null))

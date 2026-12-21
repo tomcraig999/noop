@@ -33,6 +33,8 @@ data class ScanReading(
     val quality: Double,
     val breathing: Double?,
     val riseFraction: Double?,
+    /** How big the colour change of a beat is, in thousandths of the skin's own colour. */
+    val pulseStrength: Double? = null,
     val seconds: Double,
     val framesPerSecond: Double,
     val problem: ScanProblem?,
@@ -55,6 +57,7 @@ object FaceScanMath {
     private const val BREATH_RATE_HZ = 4.0
     private const val BREATH_HALF_WIDTH_HZ = 0.035
     private const val MIN_BEATS = 10
+    private const val STRENGTH_HALF_BAND_HZ = 0.3
 
     fun analyse(samples: List<RgbSample>): ScanReading {
         if (samples.size < 2) return failed(0.0, 0.0, ScanProblem.TOO_SHORT)
@@ -64,11 +67,12 @@ object FaceScanMath {
         if (fps < MIN_FRAMES_PER_SECOND) return failed(seconds, fps, ScanProblem.LOW_FRAME_RATE)
 
         val (r, g, b) = resample(samples, RATE_HZ)
-        val pulse = bandpass(pos(r, g, b, RATE_HZ), RATE_HZ, PULSE_LOW_HZ, PULSE_HIGH_HZ)
+        val raw = pos(r, g, b, RATE_HZ)
+        val pulse = bandpass(raw, RATE_HZ, PULSE_LOW_HZ, PULSE_HIGH_HZ)
         val peak = spectralPeak(pulse, RATE_HZ, PULSE_LOW_HZ, PULSE_HIGH_HZ, 1.0 / 120.0, PEAK_HALF_WIDTH_HZ)
             ?: return failed(seconds, fps, ScanProblem.NO_PULSE)
         if (peak.share < MIN_QUALITY) {
-            return ScanReading(null, peak.share, null, null, seconds, fps, ScanProblem.NO_PULSE)
+            return ScanReading(null, peak.share, null, null, seconds = seconds, framesPerSecond = fps, problem = ScanProblem.NO_PULSE)
         }
         val heartRate = peak.hz * 60.0
         val beats = beats(pulse, RATE_HZ, heartRate)
@@ -77,6 +81,7 @@ object FaceScanMath {
             quality = peak.share,
             breathing = breathing(beats),
             riseFraction = riseFraction(beats),
+            pulseStrength = strength(raw, peak),
             seconds = seconds,
             framesPerSecond = fps,
             problem = null,
@@ -84,7 +89,7 @@ object FaceScanMath {
     }
 
     private fun failed(seconds: Double, fps: Double, problem: ScanProblem) =
-        ScanReading(null, 0.0, null, null, seconds, fps, problem)
+        ScanReading(null, 0.0, null, null, seconds = seconds, framesPerSecond = fps, problem = problem)
 
     /** The three channels on an even clock, by straight-line interpolation between frames. */
     fun resample(samples: List<RgbSample>, hz: Double): Triple<DoubleArray, DoubleArray, DoubleArray> {
@@ -144,6 +149,10 @@ object FaceScanMath {
             mean /= window
             for (k in 0 until window) out[start + k] += s1[k] + alpha * s2[k] - mean
         }
+        // Each sample was added to by one window per sample of window length; dividing by that makes
+        // the result a share of the skin's colour, whatever the window length.
+        val share = 1.0 / window
+        for (i in 0 until n) out[i] = out[i] * share
         return out
     }
 
@@ -260,6 +269,21 @@ object FaceScanMath {
         val denominator = x[i - 1] - 2 * x[i] + x[i + 1]
         if (denominator == 0.0) return i.toDouble()
         return i + (0.5 * (x[i - 1] - x[i + 1]) / denominator).coerceIn(-0.5, 0.5)
+    }
+
+    /**
+     * The size of a beat's colour change, peak to trough, in thousandths of the skin's own colour.
+     * Taken from a narrow band around the heart rate so that camera noise, which is spread across all
+     * rates, adds little to it.
+     */
+    fun strength(raw: DoubleArray, peak: Peak): Double {
+        val narrow = bandpass(raw, RATE_HZ, (peak.hz - STRENGTH_HALF_BAND_HZ).coerceAtLeast(0.5), peak.hz + STRENGTH_HALF_BAND_HZ)
+        // The filter's ends ring, so the first and last two seconds are left out.
+        val skip = (2 * RATE_HZ).toInt().coerceAtMost(narrow.size / 4)
+        var sum = 0.0
+        for (i in skip until narrow.size - skip) sum += narrow[i] * narrow[i]
+        val rms = sqrt(sum / (narrow.size - 2 * skip).coerceAtLeast(1))
+        return 2 * sqrt(2.0) * rms * 1000.0
     }
 
     fun riseFraction(beats: List<Beat>): Double? {

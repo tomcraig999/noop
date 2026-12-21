@@ -56,6 +56,13 @@ data class StoredScan(
     val basisDiastolic: Int?,
     val basisPulse: Int?,
     val method: BpMethod,
+    val strength: Double? = null,
+    /** Skin figures, present only for a dim-room scan whose room-light check passed. */
+    val redness: Double? = null,
+    val yellowness: Double? = null,
+    val evenness: Double? = null,
+    val shine: Double? = null,
+    val dimRoom: Boolean = false,
 )
 
 data class ScanPair(val scan: StoredScan, val cuff: CuffPoint)
@@ -262,6 +269,16 @@ object FaceScanText {
         else -> "not moved"
     }
 
+    /** Why a dim-room scan carries no skin figures, or null when it does. */
+    fun noSkin(colourFixed: Boolean, roomShare: Double?, measured: Boolean): String? = when {
+        !colourFixed -> "This phone's front camera can't hold its colour balance fixed, so skin colour isn't measured."
+        roomShare == null -> "The room's light couldn't be checked, so skin colour isn't kept."
+        roomShare > RoomLight.MAX_SHARE ->
+            "The room was too bright for colour: about ${(roomShare * 100).roundToInt()}% of the light on your face wasn't from the screen. Try a darker room."
+        !measured -> "Too little of the forehead and cheeks was in view to read skin colour. Fill the oval with your face."
+        else -> null
+    }
+
     fun noBasis(readings: Int): String =
         "No estimate yet. It needs ${FaceBp.BASIS_MIN_READINGS} cuff readings from the last ${FaceBp.BASIS_DAYS} days to start from, and you have $readings."
 
@@ -296,6 +313,11 @@ class FaceScanStore(context: Context) {
 
     fun scans(): List<StoredScan> = FaceScanCodec.decode(prefs.getString(KEY, null))
 
+    /** Whether the last scan was started in dim-room mode, so the choice is remembered. */
+    var dimRoom: Boolean
+        get() = prefs.getBoolean("dim", false)
+        set(value) = prefs.edit().putBoolean("dim", value).apply()
+
     fun add(scan: StoredScan) {
         prefs.edit().putString(KEY, FaceScanCodec.encode((scans() + scan).takeLast(KEEP))).apply()
     }
@@ -308,6 +330,8 @@ class FaceScanStore(context: Context) {
 }
 
 object FaceScanCodec {
+    private fun number(o: JSONObject, key: String): Double? = if (o.has(key)) o.getDouble(key) else null
+
     fun encode(scans: List<StoredScan>): String {
         val array = JSONArray()
         for (s in scans) {
@@ -320,6 +344,12 @@ object FaceScanCodec {
             s.basisSystolic?.let { o.put("bsys", it) }
             s.basisDiastolic?.let { o.put("bdia", it) }
             s.basisPulse?.let { o.put("bpulse", it) }
+            s.strength?.let { o.put("str", it) }
+            s.redness?.let { o.put("red", it) }
+            s.yellowness?.let { o.put("yel", it) }
+            s.evenness?.let { o.put("even", it) }
+            s.shine?.let { o.put("shine", it) }
+            if (s.dimRoom) o.put("dim", true)
             array.put(o)
         }
         return array.toString()
@@ -343,6 +373,12 @@ object FaceScanCodec {
                 basisDiastolic = if (o.has("bdia")) o.getInt("bdia") else null,
                 basisPulse = if (o.has("bpulse")) o.getInt("bpulse") else null,
                 method = BpMethod.fromKey(o.optString("m")),
+                strength = number(o, "str"),
+                redness = number(o, "red"),
+                yellowness = number(o, "yel"),
+                evenness = number(o, "even"),
+                shine = number(o, "shine"),
+                dimRoom = o.optBoolean("dim", false),
             )
         }
     } catch (_: Exception) {
