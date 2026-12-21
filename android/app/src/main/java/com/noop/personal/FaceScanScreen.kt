@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -52,6 +53,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.noop.analytics.LabMarkerCategory
 import com.noop.ui.AppViewModel
 import com.noop.ui.ClockPrefs
@@ -64,6 +66,7 @@ import com.noop.ui.ScreenScaffold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -106,6 +109,8 @@ private class ScanOutcome(
     val skin: SkinReading?,
     val skinNote: String?,
     val clockRatio: Double? = null,
+    /** The scan's raw colour numbers, kept in memory only, for the share button. */
+    val samples: List<RgbSample> = emptyList(),
 )
 
 /** Collects the face's average colour from the camera thread while a scan is measuring. */
@@ -269,7 +274,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
         }
 
         val result = if (heartRate == null) {
-            ScanOutcome(reading, StrapCheck.UNCHECKED, strapHeartRate?.roundToInt(), null, cuff.size, kept = false, dimRoom = dim, skin = null, skinNote = null, clockRatio = clockRatio)
+            ScanOutcome(reading, StrapCheck.UNCHECKED, strapHeartRate?.roundToInt(), null, cuff.size, kept = false, dimRoom = dim, skin = null, skinNote = null, clockRatio = clockRatio, samples = taken)
         } else {
             val check = FaceBp.check(heartRate, strapHeartRate)
             val basis = FaceBp.basis(cuff, nowSeconds)
@@ -306,7 +311,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                 )
                 scans = store.scans()
             }
-            ScanOutcome(reading, check, strapHeartRate?.roundToInt(), estimate, cuff.size, kept, dim, skin, skinNote, clockRatio)
+            ScanOutcome(reading, check, strapHeartRate?.roundToInt(), estimate, cuff.size, kept, dim, skin, skinNote, clockRatio, taken)
         }
         outcome = result
         phase = ScanPhase.RESULT
@@ -601,7 +606,7 @@ private fun ResultCard(outcome: ScanOutcome, onAgain: () -> Unit, onOpenBloodPre
                         Figure(label = "Blood pressure, estimated", value = "${estimate.systolic}/${estimate.diastolic}", unit = "mmHg")
                         Text(FaceScanText.basis(estimate), style = NoopType.subhead, color = Palette.textSecondary)
                         Text(
-                            "An estimate, not a measurement. Take a cuff reading in the next ${FaceBp.PAIR_WINDOW_SECONDS / 60} minutes to compare the two.",
+                            "An estimate, not a measurement. A cuff reading within ${FaceBp.PAIR_WINDOW_SECONDS / 60} minutes, before or after, is compared with it.",
                             style = NoopType.caption,
                             color = Palette.textTertiary,
                         )
@@ -634,7 +639,32 @@ private fun ResultCard(outcome: ScanOutcome, onAgain: () -> Unit, onOpenBloodPre
                 NoopButton(text = "Log a cuff reading", fullWidth = true, onClick = onOpenBloodPressure)
             }
             NoopButton(text = "Scan again", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onAgain)
+            if (outcome.samples.isNotEmpty()) {
+                val context = LocalContext.current
+                NoopButton(text = "Share this scan's numbers", kind = NoopButtonKind.Secondary, fullWidth = true) {
+                    shareNumbers(context, outcome)
+                }
+                Text(
+                    "A text file of the face's average colour in each frame, for working out a reading that looks wrong. No picture is in it, and it goes only where you send it.",
+                    style = NoopType.caption,
+                    color = Palette.textTertiary,
+                )
+            }
         }
+    }
+}
+
+private fun shareNumbers(context: Context, outcome: ScanOutcome) {
+    runCatching {
+        val dir = File(context.cacheDir, "recaps").apply { mkdirs() }
+        val file = File(dir, "face-scan-numbers.csv")
+        file.writeText(
+            FaceScanExport.csv(outcome.samples, outcome.reading, outcome.clockRatio, outcome.strapHeartRate, outcome.dimRoom, PERSONAL_BUILD),
+        )
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(send, "Share scan numbers").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 

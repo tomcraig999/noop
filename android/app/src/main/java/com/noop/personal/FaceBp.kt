@@ -82,7 +82,7 @@ object FaceBp {
     const val BASIS_MIN_READINGS = 3
     /** Within this the strap and the camera are said to agree. A scan outside it is kept and marked. */
     const val STRAP_TOLERANCE_BPM = 5
-    /** A cuff reading this soon after a scan makes a pair. */
+    /** A cuff reading this close to a scan, before or after it, makes a pair. */
     const val PAIR_WINDOW_SECONDS = 20 * 60L
     const val INTERIM_PAIRS = 5
     const val VERDICT_PAIRS = 20
@@ -100,8 +100,10 @@ object FaceBp {
     private const val DAY_SECONDS = 86_400L
 
     fun basis(cuff: List<CuffPoint>, nowSeconds: Long): BpBasis? {
+        // A reading close enough to pair with this scan is left out, so the figure a scan is compared
+        // with never helped to make that scan's estimate, whichever of the two came first.
         val recent = cuff
-            .filter { it.takenAt <= nowSeconds && nowSeconds - it.takenAt <= BASIS_DAYS * DAY_SECONDS }
+            .filter { it.takenAt <= nowSeconds - PAIR_WINDOW_SECONDS && nowSeconds - it.takenAt <= BASIS_DAYS * DAY_SECONDS }
             .sortedByDescending { it.takenAt }
             .take(BASIS_READINGS)
         if (recent.size < BASIS_MIN_READINGS) return null
@@ -146,14 +148,16 @@ object FaceBp {
         )
     }
 
-    /** Scans that carried an estimate, each matched to the first cuff reading taken soon after it. */
+    /** Scans that carried an estimate, each matched to the cuff reading nearest it in time, either side. */
     fun pairs(scans: List<StoredScan>, cuff: List<CuffPoint>): List<ScanPair> {
         val usable = scans.filter { it.systolic != null && it.diastolic != null && it.basisSystolic != null && it.basisDiastolic != null }
             .sortedBy { it.at }
         val out = ArrayList<ScanPair>()
         val used = HashSet<Long>()
         for (reading in cuff.sortedBy { it.takenAt }) {
-            val scan = usable.lastOrNull { it.at !in used && reading.takenAt - it.at in 0..PAIR_WINDOW_SECONDS } ?: continue
+            val scan = usable
+                .filter { it.at !in used && abs(reading.takenAt - it.at) <= PAIR_WINDOW_SECONDS }
+                .minByOrNull { abs(reading.takenAt - it.at) } ?: continue
             used.add(scan.at)
             out.add(ScanPair(scan, reading))
         }
@@ -263,6 +267,11 @@ object FaceScanText {
                 "camera clock $clock"
             }
         }
+        val green = reading.greenToRed
+        val blue = reading.blueToRed
+        if (green != null && blue != null) {
+            parts += String.format(java.util.Locale.US, "colour of the beat: green %.1f, blue %.1f against red", green, blue)
+        }
         if (reading.otherRates.isNotEmpty()) {
             parts += "other rates in the signal: " + reading.otherRates.joinToString(", ") {
                 "${it.perMinute.roundToInt()} (${(it.share * 100).roundToInt()}% as strong)"
@@ -306,7 +315,7 @@ object FaceScanText {
 
     fun accuracy(a: ScanAccuracy?): List<String> {
         if (a == null) {
-            return listOf("No pairs yet. Take a cuff reading within ${FaceBp.PAIR_WINDOW_SECONDS / 60} minutes after a scan to make one.")
+            return listOf("No pairs yet. A cuff reading within ${FaceBp.PAIR_WINDOW_SECONDS / 60} minutes of a scan, before or after, makes one.")
         }
         val counted = if (a.pairs == 1) "1 pair" else "${a.pairs} pairs"
         if (a.pairs < FaceBp.INTERIM_PAIRS) {
@@ -405,5 +414,30 @@ object FaceScanCodec {
         }
     } catch (_: Exception) {
         emptyList()
+    }
+}
+
+/** One scan's raw numbers as text, for looking into a reading that seems wrong. No picture is in it. */
+object FaceScanExport {
+    fun csv(samples: List<RgbSample>, reading: ScanReading, clockRatio: Double?, strapHeartRate: Int?, dimRoom: Boolean, build: Int): String {
+        val out = StringBuilder()
+        fun line(key: String, value: Any?) = out.append("# ").append(key).append(": ").append(value ?: "").append('\n')
+        line("NOOP face scan, build", build)
+        line("mode", if (dimRoom) "dim room" else "normal light")
+        line("camera heart rate", reading.heartRate)
+        line("strap heart rate", strapHeartRate)
+        line("quality", reading.quality)
+        line("frames per second", reading.framesPerSecond)
+        line("camera clock against phone clock", clockRatio)
+        line("green to red", reading.greenToRed)
+        line("blue to red", reading.blueToRed)
+        line("other rates", reading.otherRates.joinToString("; ") { "${it.perMinute} x ${it.share}" })
+        line("problem", reading.problem)
+        out.append("t_ms,r,g,b\n")
+        val start = samples.firstOrNull()?.tMs ?: 0.0
+        for (s in samples) {
+            out.append(String.format(java.util.Locale.US, "%.2f,%.4f,%.4f,%.4f\n", s.tMs - start, s.r, s.g, s.b))
+        }
+        return out.toString()
     }
 }

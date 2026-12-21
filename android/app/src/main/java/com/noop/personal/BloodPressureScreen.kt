@@ -129,11 +129,11 @@ fun BloodPressureScreen(viewModel: AppViewModel, onOpenFaceScan: (() -> Unit)? =
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         PersonalCardLabel("Face scan")
                         Text(
-                            "A face scan taken up to ${FaceBp.PAIR_WINDOW_SECONDS / 60} minutes before a cuff reading is compared with it. Scan first, then log the cuff.",
+                            "A face scan within ${FaceBp.PAIR_WINDOW_SECONDS / 60} minutes of a cuff reading, before or after, is compared with it.",
                             style = NoopType.subhead,
                             color = Palette.textSecondary,
                         )
-                        NoopButton(text = "Scan first", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onOpenFaceScan)
+                        NoopButton(text = "Open face scan", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onOpenFaceScan)
                     }
                 }
             }

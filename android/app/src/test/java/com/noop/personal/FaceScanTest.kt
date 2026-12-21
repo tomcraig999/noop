@@ -169,7 +169,7 @@ class FaceScanTest {
         assertEquals(emptyList<OtherRate>(), FaceScanMath.analyse(recording(66.0, noise = 0.03)).otherRates)
         val detail = FaceScanText.detail(reading, 1.13)
         assertTrue(detail, detail.contains("camera clock ran at 1.13 of real time and was corrected") && detail.contains("other rates in the signal: "))
-        assertTrue(FaceScanText.detail(FaceScanMath.analyse(recording(66.0, noise = 0.03)), 1.0).endsWith("camera clock 1.00."))
+        assertTrue(FaceScanText.detail(FaceScanMath.analyse(recording(66.0, noise = 0.03)), 1.0).contains("camera clock 1.00. colour of the beat"))
     }
 
     // --- skin colour ----------------------------------------------------------------------------
@@ -451,20 +451,58 @@ class FaceScanTest {
     )
 
     @Test
-    fun aCuffReadingSoonAfterAScanMakesOnePair() {
-        val scans = listOf(scan(now, 62, 105, 71), scan(now + 3_600, 64, 106, 71), scan(now + 7_200, 60, null, null))
+    fun aCuffReadingNearAScanMakesOnePairWhicheverCameFirst() {
+        val scans = listOf(scan(now, 62, 105, 71), scan(now + 3_600, 64, 106, 71), scan(now + 7_200, 60, null, null), scan(now + 10_800, 61, 103, 70))
         val readings = listOf(
-            CuffPoint(now + 300, 108, 72, 61), // pairs with the first scan
+            CuffPoint(now + 300, 108, 72, 61), // five minutes after the first scan
             CuffPoint(now + 600, 110, 73, 61), // the first scan is already used
-            CuffPoint(now + 3_600 + 1_500, 100, 68, 60), // 25 minutes after the second: too late
+            CuffPoint(now + 3_600 + 1_500, 100, 68, 60), // 25 minutes after the second: too far
             CuffPoint(now + 7_300, 101, 69, 60), // the third scan carried no estimate
+            CuffPoint(now + 10_800 - 600, 106, 71, 60), // ten minutes BEFORE the fourth scan
         )
         val pairs = FaceBp.pairs(scans, readings)
-        assertEquals(1, pairs.size)
-        assertEquals(108, pairs[0].cuff.systolic)
-        val accuracy = FaceBp.accuracy(pairs)!!
+        assertEquals(listOf(108, 106), pairs.map { it.cuff.systolic })
+        assertEquals(listOf(now, now + 10_800), pairs.map { it.scan.at })
+        val accuracy = FaceBp.accuracy(pairs.take(1))!!
         assertEquals(3.0, accuracy.scanSystolicError, 0.0)
         assertEquals(4.0, accuracy.averageSystolicError, 0.0)
+    }
+
+    @Test
+    fun aCuffReadingTakenJustBeforeAScanDoesNotFeedThatScansEstimate() {
+        val older = listOf(cuff(1, 104, 70), cuff(2, 106, 72), cuff(3, 102, 68))
+        val justNow = CuffPoint(now - 300, 140, 95, 60)
+        assertEquals(FaceBp.basis(older, now), FaceBp.basis(older + justNow, now))
+        // Once it is older than the pairing window it counts like any other.
+        assertEquals(4, FaceBp.basis(older + justNow, now + 3_600)!!.readings)
+    }
+
+    @Test
+    fun otherFrameRatesReadTheSameHeartRate() {
+        for (fps in listOf(15.0, 24.0, 29.07, 30.93, 60.0)) {
+            assertEquals("at $fps frames a second", 63.0, FaceScanMath.analyse(recording(63.0, fps = fps)).heartRate!!, 1.5)
+            assertEquals("no pulse at $fps", ScanProblem.NO_PULSE, FaceScanMath.analyse(recording(null, fps = fps)).problem)
+        }
+    }
+
+    @Test
+    fun theColourOfABeatMarksItAsBlood() {
+        val reading = FaceScanMath.analyse(recording(64.0, noise = 0.03))
+        // The simulated pulse moves red, green and blue by 0.33, 0.77 and 0.53 of their levels.
+        assertEquals(0.77 / 0.33, reading.greenToRed!!, 0.25)
+        assertEquals(0.53 / 0.33, reading.blueToRed!!, 0.25)
+        assertTrue(FaceScanText.detail(reading, 1.0).contains("colour of the beat: green 2."))
+    }
+
+    @Test
+    fun rawNumbersExportCarriesTheReadingAndEveryFrame() {
+        val samples = listOf(RgbSample(1000.0, 150.0, 110.0, 90.0), RgbSample(1033.5, 150.1, 110.2, 90.05))
+        val reading = FaceScanMath.analyse(recording(64.0, noise = 0.03))
+        val text = FaceScanExport.csv(samples, reading, 1.01, 63, dimRoom = true, build = 32)
+        val lines = text.trim().lines()
+        assertEquals("# NOOP face scan, build: 32", lines[0])
+        assertTrue(lines.contains("# mode: dim room") && lines.contains("# strap heart rate: 63"))
+        assertEquals(listOf("t_ms,r,g,b", "0.00,150.0000,110.0000,90.0000", "33.50,150.1000,110.2000,90.0500"), lines.takeLast(3))
     }
 
     private fun pairsFollowing(perBeat: Double, count: Int, seed: Long): List<ScanPair> {
