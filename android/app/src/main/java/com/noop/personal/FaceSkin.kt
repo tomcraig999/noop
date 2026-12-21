@@ -205,6 +205,7 @@ enum class FaceMeasure(
 ) {
     HEART_RATE("Heart rate", "bpm", 0, 4.0, 0.0, false),
     STRENGTH("Pulse strength", "", 1, 0.0, 0.30, false),
+    VARIATION("Daytime HRV", "ms", 0, 12.0, 0.25, false),
     RISE("Pulse rise", "%", 0, 4.0, 0.0, false),
     REDNESS("Redness", "", 1, 1.0, 0.0, true),
     YELLOWNESS("Yellowness", "", 1, 1.0, 0.0, true),
@@ -214,6 +215,7 @@ enum class FaceMeasure(
     fun value(scan: StoredScan): Double? = when (this) {
         HEART_RATE -> scan.heartRate.toDouble()
         STRENGTH -> scan.strength
+        VARIATION -> scan.rmssd
         RISE -> scan.riseFraction?.let { it * 100 }
         REDNESS -> scan.redness
         YELLOWNESS -> scan.yellowness

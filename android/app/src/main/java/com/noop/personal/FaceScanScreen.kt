@@ -302,6 +302,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                         basisPulse = estimate?.basis?.pulse,
                         method = estimate?.method ?: BpMethod.CUFF_ONLY,
                         strength = reading.pulseStrength,
+                        rmssd = reading.rmssdMs,
                         redness = skin?.redness,
                         yellowness = skin?.yellowness,
                         evenness = skin?.evenness,
@@ -613,6 +614,8 @@ private fun ResultCard(outcome: ScanOutcome, onAgain: () -> Unit, onOpenBloodPre
                     } else {
                         Text(FaceScanText.noBasis(outcome.cuffReadings), style = NoopType.subhead, color = Palette.textSecondary)
                     }
+                    reading.rmssdMs?.let { Figure(label = "Daytime HRV", value = "${it.roundToInt()}", unit = "ms") }
+                    FaceScanText.variation(reading)?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
                     reading.pulseStrength?.let {
                         Figure(label = "Pulse strength", value = String.format(Locale.US, "%.1f", it), unit = "")
                     }

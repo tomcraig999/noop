@@ -57,6 +57,7 @@ data class StoredScan(
     val basisPulse: Int?,
     val method: BpMethod,
     val strength: Double? = null,
+    val rmssd: Double? = null,
     /** Skin figures, present only for a dim-room scan whose room-light check passed. */
     val redness: Double? = null,
     val yellowness: Double? = null,
@@ -300,6 +301,16 @@ object FaceScanText {
         else -> "not moved"
     }
 
+    /** The note under the daytime HRV figure, or the reason there is none. Null when nothing can be said. */
+    fun variation(reading: ScanReading): String? {
+        val floor = reading.variationFloorMs ?: return null
+        return if (reading.rmssdMs != null) {
+            "Beat timing in this scan is good to about ${floor.roundToInt()} ms, and that much has been taken out. Awake and sitting, so not the same thing as the strap's overnight HRV."
+        } else {
+            "No daytime HRV this time: beat timing was only good to about ${floor.roundToInt()} ms, and it is shown at ${FaceScanMath.MAX_VARIATION_FLOOR_MS.roundToInt()} or better. More light and a steadier phone help."
+        }
+    }
+
     /** Why a dim-room scan carries no skin figures, or null when it does. */
     fun noSkin(colourFixed: Boolean, roomShare: Double?, measured: Boolean): String? = when {
         !colourFixed -> "This phone's front camera can't hold its colour balance fixed, so skin colour isn't measured."
@@ -376,6 +387,7 @@ object FaceScanCodec {
             s.basisDiastolic?.let { o.put("bdia", it) }
             s.basisPulse?.let { o.put("bpulse", it) }
             s.strength?.let { o.put("str", it) }
+            s.rmssd?.let { o.put("rmssd", it) }
             s.redness?.let { o.put("red", it) }
             s.yellowness?.let { o.put("yel", it) }
             s.evenness?.let { o.put("even", it) }
@@ -405,6 +417,7 @@ object FaceScanCodec {
                 basisPulse = if (o.has("bpulse")) o.getInt("bpulse") else null,
                 method = BpMethod.fromKey(o.optString("m")),
                 strength = number(o, "str"),
+                rmssd = number(o, "rmssd"),
                 redness = number(o, "red"),
                 yellowness = number(o, "yel"),
                 evenness = number(o, "even"),
@@ -429,6 +442,8 @@ object FaceScanExport {
         line("quality", reading.quality)
         line("frames per second", reading.framesPerSecond)
         line("camera clock against phone clock", clockRatio)
+        line("daytime hrv ms", reading.rmssdMs)
+        line("beat timing floor ms", reading.variationFloorMs)
         line("green to red", reading.greenToRed)
         line("blue to red", reading.blueToRed)
         line("other rates", reading.otherRates.joinToString("; ") { "${it.perMinute} x ${it.share}" })

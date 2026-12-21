@@ -33,6 +33,13 @@ data class ScanReading(
     val quality: Double,
     val breathing: Double?,
     val riseFraction: Double?,
+    /**
+     * Beat-to-beat variation (RMSSD) in milliseconds, with the scan's own timing noise taken out.
+     * Null when that noise, [variationFloorMs], is above [FaceScanMath.MAX_VARIATION_FLOOR_MS].
+     */
+    val rmssdMs: Double? = null,
+    /** What this figure would read from timing noise alone in this scan, in milliseconds. */
+    val variationFloorMs: Double? = null,
     /** How big the colour change of a beat is, in thousandths of the skin's own colour. */
     val pulseStrength: Double? = null,
     val seconds: Double,
@@ -71,6 +78,13 @@ object FaceScanMath {
     private const val MIN_BEATS = 10
     private const val STRENGTH_HALF_BAND_HZ = 0.3
     private const val OTHER_RATE_MIN_SHARE = 0.25
+    private const val VARIATION_HALF_BAND_HZ = 0.7
+    private const val NOISE_BAND_BOTTOM_HZ = 4.0
+    private const val NOISE_BAND_TOP_HZ = 8.0
+    private const val MIN_BEATS_FOR_VARIATION = 15
+    private const val FLOOR_MARGIN = 1.1
+    /** Beat-to-beat variation is shown only when timing noise alone would read no more than this. */
+    const val MAX_VARIATION_FLOOR_MS = 15.0
     /** The camera's frame clock is trusted when it agrees with the phone's own clock this closely. */
     const val CLOCK_TOLERANCE = 0.03
 
@@ -95,11 +109,14 @@ object FaceScanMath {
         val heartRate = peak.hz * 60.0
         val beats = beats(pulse, hz, heartRate)
         val colour = colourOfBeat(r, g, b, hz, peak.hz)
+        val variation = variation(raw, peak, hz)
         return ScanReading(
             heartRate = heartRate,
             quality = peak.share,
             breathing = breathing(beats),
             riseFraction = riseFraction(beats),
+            rmssdMs = variation?.takeIf { it.floorMs <= MAX_VARIATION_FLOOR_MS }?.rmssdMs,
+            variationFloorMs = variation?.floorMs,
             pulseStrength = strength(raw, peak, hz),
             greenToRed = colour?.first,
             blueToRed = colour?.second,
@@ -340,6 +357,70 @@ object FaceScanMath {
         val denominator = x[i - 1] - 2 * x[i] + x[i + 1]
         if (denominator == 0.0) return i.toDouble()
         return i + (0.5 * (x[i - 1] - x[i + 1]) / denominator).coerceIn(-0.5, 0.5)
+    }
+
+    class Variation(val rmssdMs: Double, val floorMs: Double)
+
+    /**
+     * Beat-to-beat variation, with a measure of how far it can be trusted.
+     *
+     * Each beat is timed where its upstroke crosses zero, in a band around the heart rate wide enough
+     * to carry the speeding and slowing that breathing causes. Camera noise shifts those crossings.
+     * How much is worked out from the scan itself: the noise is measured in a band above any pulse
+     * (4 Hz and up), taken to be as strong at the heart rate, and divided by the upstroke's steepness.
+     * Three crossings go into each difference of two gaps, which makes the floor the square root of
+     * six times that timing error. On simulated scans the floor so predicted matches, on average, what
+     * a perfectly steady heart reads; one scan can be a third either side of it. The floor is taken out
+     * of the figure in quadrature; the caller shows the figure only when the floor is small, so what is
+     * left over from noise in a single scan is of the order of the floor itself.
+     */
+    fun variation(raw: DoubleArray, peak: Peak, hz: Double): Variation? {
+        val edge = (2 * hz).toInt()
+        if (raw.size < 6 * edge) return null
+        val noiseTop = minOf(NOISE_BAND_TOP_HZ, 0.45 * hz)
+        if (noiseTop - NOISE_BAND_BOTTOM_HZ < 1.0) return null
+        val low = (peak.hz - VARIATION_HALF_BAND_HZ).coerceAtLeast(0.5)
+        val high = peak.hz + VARIATION_HALF_BAND_HZ
+        val narrow = bandpass(raw, hz, low, high)
+        val noise = bandpass(raw, hz, NOISE_BAND_BOTTOM_HZ, noiseTop)
+        var signalPower = 0.0
+        var noisePower = 0.0
+        for (i in edge until raw.size - edge) {
+            signalPower += narrow[i] * narrow[i]
+            noisePower += noise[i] * noise[i]
+        }
+        val count = raw.size - 2 * edge
+        val amplitude = sqrt(2 * signalPower / count)
+        if (amplitude <= 0) return null
+        val noiseInBand = sqrt(noisePower / count / (noiseTop - NOISE_BAND_BOTTOM_HZ) * (high - low))
+        // Across simulated scans the plain prediction came out about a tenth low, so it is raised by that.
+        val floorMs = FLOOR_MARGIN * sqrt(6.0) * noiseInBand / (amplitude * 2 * PI * peak.hz) * 1000.0
+
+        val minGap = 0.6 / peak.hz
+        val beats = ArrayList<Double>()
+        for (i in maxOf(1, edge) until raw.size - edge) {
+            if (narrow[i - 1] < 0 && narrow[i] >= 0) {
+                val at = (i - 1 + narrow[i - 1] / (narrow[i - 1] - narrow[i])) / hz
+                if (beats.isEmpty() || at - beats.last() >= minGap) beats.add(at)
+            }
+        }
+        if (beats.size < MIN_BEATS_FOR_VARIATION) return null
+        val gaps = DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }
+        val median = gaps.sorted()[gaps.size / 2]
+        // A gap more than a quarter from the median is a missed or doubled beat; it and its neighbours go.
+        fun sound(gap: Double) = abs(gap - median) <= 0.25 * median
+        var sum = 0.0
+        var used = 0
+        for (i in 1 until gaps.size) {
+            if (sound(gaps[i]) && sound(gaps[i - 1])) {
+                val d = (gaps[i] - gaps[i - 1]) * 1000.0
+                sum += d * d
+                used++
+            }
+        }
+        if (used < MIN_BEATS_FOR_VARIATION - 3) return null
+        val measured = sum / used
+        return Variation(sqrt((measured - floorMs * floorMs).coerceAtLeast(0.0)), floorMs)
     }
 
     /**

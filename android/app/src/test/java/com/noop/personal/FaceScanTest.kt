@@ -172,6 +172,56 @@ class FaceScanTest {
         assertTrue(FaceScanText.detail(FaceScanMath.analyse(recording(66.0, noise = 0.03)), 1.0).contains("camera clock 1.00. colour of the beat"))
     }
 
+    @Test
+    fun beatToBeatVariationFollowsWhatWasInjected() {
+        // A beat rate swinging by a share m with 14 breaths a minute, around 60 beats a minute. Each
+        // gap averages the swing over one beat, which leaves an RMSSD of about 0.86 * m seconds:
+        // 17, 43 and 69 ms for 2, 5 and 8 percent.
+        val found = listOf(0.02 to 17.0, 0.05 to 43.0, 0.08 to 69.0).map { (swing, expected) ->
+            val reading = FaceScanMath.analyse(recording(60.0, rateSwing = swing, noise = 0.01))
+            assertNotNull("swing $swing, floor ${reading.variationFloorMs}", reading.rmssdMs)
+            assertEquals("swing $swing", expected, reading.rmssdMs!!, 8.0)
+            reading.rmssdMs!!
+        }
+        assertTrue(found[0] < found[1] && found[1] < found[2])
+        // A perfectly steady heart reads close to nothing.
+        val steady = FaceScanMath.analyse(recording(60.0, rateSwing = 0.0, noise = 0.01))
+        assertTrue("steady read ${steady.rmssdMs}", steady.rmssdMs!! < 8.0)
+    }
+
+    @Test
+    fun variationIsWithheldWhenTimingNoiseWouldSwampIt() {
+        // The floor is what a steady heart would read from noise alone. It must grow with the noise,
+        // and the figure must be withheld once it passes the limit, however the heart is behaving.
+        var last = 0.0
+        for (noise in listOf(0.01, 0.03, 0.06, 0.12)) {
+            val reading = FaceScanMath.analyse(recording(60.0, rateSwing = 0.05, noise = noise))
+            val floor = reading.variationFloorMs!!
+            assertTrue("floor $floor at noise $noise", floor > last)
+            last = floor
+            assertEquals("noise $noise", floor <= FaceScanMath.MAX_VARIATION_FLOOR_MS, reading.rmssdMs != null)
+        }
+        assertTrue("heaviest noise floor was $last", last > FaceScanMath.MAX_VARIATION_FLOOR_MS)
+        // The floor predicts what a steady heart reads. Measured before the floor is taken out and
+        // averaged over several scans, the two agree to within a fifth.
+        for (noise in listOf(0.03, 0.06)) {
+            val ratios = (1L..8L).map { seed ->
+                val samples = recording(60.0, rateSwing = 0.0, noise = noise, seed = seed)
+                val fps = (samples.size - 1) / ((samples.last().tMs - samples.first().tMs) / 1000.0)
+                val (r, g, b) = FaceScanMath.resample(samples, fps)
+                val raw = FaceScanMath.pos(r, g, b, fps)
+                val peak = FaceScanMath.spectralPeak(FaceScanMath.bandpass(raw, fps, 0.7, 3.5), fps, 0.7, 3.5, 1.0 / 120.0, 0.1)!!
+                val v = FaceScanMath.variation(raw, peak, fps)!!
+                kotlin.math.sqrt(v.rmssdMs * v.rmssdMs + v.floorMs * v.floorMs) / v.floorMs
+            }
+            assertEquals("noise $noise: ratios $ratios", 1.0, ratios.average(), 0.2)
+        }
+        val shown = FaceScanText.variation(FaceScanMath.analyse(recording(60.0, noise = 0.01)))!!
+        assertTrue(shown, shown.startsWith("Beat timing in this scan is good to about "))
+        val withheld = FaceScanText.variation(FaceScanMath.analyse(recording(60.0, noise = 0.12)))!!
+        assertTrue(withheld, withheld.startsWith("No daytime HRV this time"))
+    }
+
     // --- skin colour ----------------------------------------------------------------------------
 
     /** A 640 by 480 frame coloured by a function of the pixel. */
@@ -560,7 +610,7 @@ class FaceScanTest {
         val scans = listOf(
             scan(now, 62, 105, 71),
             scan(now + 60, 58, null, null, rise = null).copy(strapHeartRate = null, breathing = null),
-            scan(now + 120, 61, 104, 70).copy(strength = 4.2, redness = 12.4, yellowness = 16.1, evenness = 0.8, shine = 2.5, dimRoom = true),
+            scan(now + 120, 61, 104, 70).copy(strength = 4.2, rmssd = 38.0, redness = 12.4, yellowness = 16.1, evenness = 0.8, shine = 2.5, dimRoom = true),
         )
         assertEquals(scans, FaceScanCodec.decode(FaceScanCodec.encode(scans)))
         assertEquals(emptyList<StoredScan>(), FaceScanCodec.decode("not json"))
