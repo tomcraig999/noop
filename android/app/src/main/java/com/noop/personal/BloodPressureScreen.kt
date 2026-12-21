@@ -79,7 +79,7 @@ class BpPrefs(context: Context) {
 }
 
 @Composable
-fun BloodPressureScreen(viewModel: AppViewModel) {
+fun BloodPressureScreen(viewModel: AppViewModel, onOpenFaceScan: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val zone = remember { ZoneId.systemDefault() }
@@ -123,6 +123,20 @@ fun BloodPressureScreen(viewModel: AppViewModel) {
                     }
                 },
             )
+
+            if (onOpenFaceScan != null) {
+                NoopCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        PersonalCardLabel("Face scan")
+                        Text(
+                            "A face scan taken up to ${FaceBp.PAIR_WINDOW_SECONDS / 60} minutes before a cuff reading is compared with it. Scan first, then log the cuff.",
+                            style = NoopType.subhead,
+                            color = Palette.textSecondary,
+                        )
+                        NoopButton(text = "Scan first", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onOpenFaceScan)
+                    }
+                }
+            }
 
             SummaryCard(readings = readings, summaryDays = summaryDays, target = target, use24Hour = use24Hour, zone = zone)
 

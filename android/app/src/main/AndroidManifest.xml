@@ -66,6 +66,11 @@
          channel a typed question uses). Requested at runtime, only when the user taps the mic
          button in the Coach composer. No audio leaves the device. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Fork-only: the face scan reads the front camera for about half a minute, on the phone. No frame
+         is saved or sent. Asked for at runtime, only when the wearer opens the scan and taps Allow. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <!-- K14: haptic feedback (vibration) when a Coach reply arrives. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

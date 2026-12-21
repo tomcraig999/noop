@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Hexagon
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Notifications
@@ -158,6 +159,8 @@ internal enum class Destination(
     AiExport("ai_export", R.string.nav_ai_export, Icons.Filled.Share),
     // Fork-only: spoken announcements.
     PersonalVoice("personal_voice", R.string.nav_personal_voice, Icons.Filled.Notifications),
+    // Fork-only: a camera reading of pulse and breathing, with a cuff-anchored blood pressure estimate.
+    PersonalFaceScan("personal_face", R.string.nav_personal_face, Icons.Filled.Face),
     // Fork-only: the wearer's averages beside published reference figures.
     Norms("norms", R.string.nav_norms, Icons.Filled.Groups),
     // Fork-only: the week in review with the fork's own figures added.
@@ -274,7 +277,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
         Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
-        Destination.LabBook, Destination.BloodPressure, Destination.Movement, Destination.Meals, Destination.HeartRateRecovery, Destination.Stress, Destination.Breathe, Destination.Intervals,
+        Destination.LabBook, Destination.BloodPressure, Destination.PersonalFaceScan, Destination.Movement, Destination.Meals, Destination.HeartRateRecovery, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
     DrawerGroup("Data", R.string.more_group_data, listOf(
@@ -811,7 +814,18 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                 composable(Destination.AiExport.route) { com.noop.personal.AiExportScreen(viewModel) }
                 composable(Destination.PersonalVoice.route) { com.noop.personal.VoiceScreen() }
                 composable(Destination.PersonalWeek.route) { com.noop.personal.PersonalWeekScreen(viewModel) }
-                composable(Destination.BloodPressure.route) { com.noop.personal.BloodPressureScreen(viewModel) }
+                composable(Destination.BloodPressure.route) {
+                    com.noop.personal.BloodPressureScreen(
+                        viewModel,
+                        onOpenFaceScan = { nav.navigateTopLevel(Destination.PersonalFaceScan.route) },
+                    )
+                }
+                composable(Destination.PersonalFaceScan.route) {
+                    com.noop.personal.FaceScanScreen(
+                        viewModel,
+                        onOpenBloodPressure = { nav.navigateTopLevel(Destination.BloodPressure.route) },
+                    )
+                }
                 composable(Destination.Rhythm.route) {
                     RhythmRoute(viewModel)
                 }

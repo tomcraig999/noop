@@ -1,0 +1,448 @@
+package com.noop.personal
+
+import java.nio.ByteBuffer
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tan
+
+// Face scan, the signal half. A front-camera video of the face carries the pulse as a colour change
+// of a fraction of a percent. This file turns the per-frame average colour of the face into a heart
+// rate, a rough breathing rate and one pulse-shape figure, and says when it found nothing.
+//
+// Everything here is pure, so it is tested on simulated signals with several injected heart rates and
+// breathing rates, and on noise with no pulse in it, which must come back as "no reading".
+// A reading is a camera estimate. The screen checks it against the strap's live heart rate before it
+// is kept (see FaceBp.check).
+
+/** The average colour of the face region in one camera frame. */
+data class RgbSample(val tMs: Double, val r: Double, val g: Double, val b: Double)
+
+enum class ScanProblem { TOO_SHORT, LOW_FRAME_RATE, NO_PULSE }
+
+/**
+ * What one scan found. [heartRate] is null whenever [problem] is set. [quality] is the share of the
+ * pulse band's power that sits at the heart-rate peak, 0 to 1. [riseFraction] is the share of each
+ * beat spent rising from foot to peak.
+ */
+data class ScanReading(
+    val heartRate: Double?,
+    val quality: Double,
+    val breathing: Double?,
+    val riseFraction: Double?,
+    val seconds: Double,
+    val framesPerSecond: Double,
+    val problem: ScanProblem?,
+)
+
+object FaceScanMath {
+    const val RATE_HZ = 30.0
+    const val MIN_SECONDS = 20.0
+    const val MIN_FRAMES_PER_SECOND = 12.0
+    /** Below this share of band power at the peak, the scan is called "no pulse found". */
+    const val MIN_QUALITY = 0.30
+    const val MIN_BREATH_PROMINENCE = 0.45
+
+    private const val PULSE_LOW_HZ = 0.7 // 42 bpm
+    private const val PULSE_HIGH_HZ = 3.5 // 210 bpm
+    private const val POS_WINDOW_SECONDS = 1.6
+    private const val PEAK_HALF_WIDTH_HZ = 0.1
+    private const val BREATH_LOW_HZ = 0.1 // 6 a minute
+    private const val BREATH_HIGH_HZ = 0.5 // 30 a minute
+    private const val BREATH_RATE_HZ = 4.0
+    private const val BREATH_HALF_WIDTH_HZ = 0.035
+    private const val MIN_BEATS = 10
+
+    fun analyse(samples: List<RgbSample>): ScanReading {
+        if (samples.size < 2) return failed(0.0, 0.0, ScanProblem.TOO_SHORT)
+        val seconds = (samples.last().tMs - samples.first().tMs) / 1000.0
+        val fps = if (seconds > 0) (samples.size - 1) / seconds else 0.0
+        if (seconds < MIN_SECONDS) return failed(seconds, fps, ScanProblem.TOO_SHORT)
+        if (fps < MIN_FRAMES_PER_SECOND) return failed(seconds, fps, ScanProblem.LOW_FRAME_RATE)
+
+        val (r, g, b) = resample(samples, RATE_HZ)
+        val pulse = bandpass(pos(r, g, b, RATE_HZ), RATE_HZ, PULSE_LOW_HZ, PULSE_HIGH_HZ)
+        val peak = spectralPeak(pulse, RATE_HZ, PULSE_LOW_HZ, PULSE_HIGH_HZ, 1.0 / 120.0, PEAK_HALF_WIDTH_HZ)
+            ?: return failed(seconds, fps, ScanProblem.NO_PULSE)
+        if (peak.share < MIN_QUALITY) {
+            return ScanReading(null, peak.share, null, null, seconds, fps, ScanProblem.NO_PULSE)
+        }
+        val heartRate = peak.hz * 60.0
+        val beats = beats(pulse, RATE_HZ, heartRate)
+        return ScanReading(
+            heartRate = heartRate,
+            quality = peak.share,
+            breathing = breathing(beats),
+            riseFraction = riseFraction(beats),
+            seconds = seconds,
+            framesPerSecond = fps,
+            problem = null,
+        )
+    }
+
+    private fun failed(seconds: Double, fps: Double, problem: ScanProblem) =
+        ScanReading(null, 0.0, null, null, seconds, fps, problem)
+
+    /** The three channels on an even clock, by straight-line interpolation between frames. */
+    fun resample(samples: List<RgbSample>, hz: Double): Triple<DoubleArray, DoubleArray, DoubleArray> {
+        val start = samples.first().tMs
+        val count = ((samples.last().tMs - start) / 1000.0 * hz).toInt() + 1
+        val r = DoubleArray(count)
+        val g = DoubleArray(count)
+        val b = DoubleArray(count)
+        var j = 0
+        for (i in 0 until count) {
+            val t = start + i * 1000.0 / hz
+            while (j < samples.size - 2 && samples[j + 1].tMs < t) j++
+            val a = samples[j]
+            val c = samples[j + 1]
+            val span = c.tMs - a.tMs
+            val w = if (span <= 0) 0.0 else ((t - a.tMs) / span).coerceIn(0.0, 1.0)
+            r[i] = a.r + (c.r - a.r) * w
+            g[i] = a.g + (c.g - a.g) * w
+            b[i] = a.b + (c.b - a.b) * w
+        }
+        return Triple(r, g, b)
+    }
+
+    /**
+     * Plane-orthogonal-to-skin pulse extraction (Wang et al., 2017). Each short window is divided by
+     * its own mean colour, projected onto two axes that cancel brightness changes, and the two are
+     * combined so that what remains is the colour change blood volume makes. Windows are overlap-added.
+     */
+    fun pos(r: DoubleArray, g: DoubleArray, b: DoubleArray, hz: Double): DoubleArray {
+        val n = r.size
+        val window = (POS_WINDOW_SECONDS * hz).roundToInt()
+        val out = DoubleArray(n)
+        if (n < window) return out
+        val s1 = DoubleArray(window)
+        val s2 = DoubleArray(window)
+        for (end in window - 1 until n) {
+            val start = end - window + 1
+            var mr = 0.0
+            var mg = 0.0
+            var mb = 0.0
+            for (i in start..end) {
+                mr += r[i]; mg += g[i]; mb += b[i]
+            }
+            mr /= window; mg /= window; mb /= window
+            if (mr <= 0 || mg <= 0 || mb <= 0) continue
+            for (k in 0 until window) {
+                val rn = r[start + k] / mr
+                val gn = g[start + k] / mg
+                val bn = b[start + k] / mb
+                s1[k] = gn - bn
+                s2[k] = gn + bn - 2 * rn
+            }
+            val sd2 = deviation(s2)
+            val alpha = if (sd2 > 0) deviation(s1) / sd2 else 0.0
+            var mean = 0.0
+            for (k in 0 until window) mean += s1[k] + alpha * s2[k]
+            mean /= window
+            for (k in 0 until window) out[start + k] += s1[k] + alpha * s2[k] - mean
+        }
+        return out
+    }
+
+    private fun deviation(x: DoubleArray): Double {
+        val mean = x.average()
+        var sum = 0.0
+        for (v in x) sum += (v - mean) * (v - mean)
+        return sqrt(sum / x.size)
+    }
+
+    /** Second-order high-pass then low-pass, each run forwards and backwards so peaks keep their timing. */
+    fun bandpass(x: DoubleArray, hz: Double, lowHz: Double, highHz: Double): DoubleArray {
+        val mean = if (x.isEmpty()) 0.0 else x.average()
+        var y = DoubleArray(x.size) { x[it] - mean }
+        y = bothWays(y, biquad(hz, lowHz, highPass = true))
+        y = bothWays(y, biquad(hz, highHz, highPass = false))
+        return y
+    }
+
+    private class Biquad(val b0: Double, val b1: Double, val b2: Double, val a1: Double, val a2: Double)
+
+    private fun biquad(hz: Double, cutoff: Double, highPass: Boolean): Biquad {
+        val k = tan(PI * cutoff / hz)
+        val q = 1 / sqrt(2.0)
+        val norm = 1 / (1 + k / q + k * k)
+        return if (highPass) {
+            Biquad(norm, -2 * norm, norm, 2 * (k * k - 1) * norm, (1 - k / q + k * k) * norm)
+        } else {
+            Biquad(k * k * norm, 2 * k * k * norm, k * k * norm, 2 * (k * k - 1) * norm, (1 - k / q + k * k) * norm)
+        }
+    }
+
+    private fun bothWays(x: DoubleArray, f: Biquad): DoubleArray = once(once(x, f).reversedArray(), f).reversedArray()
+
+    private fun once(x: DoubleArray, f: Biquad): DoubleArray {
+        val y = DoubleArray(x.size)
+        var x1 = 0.0
+        var x2 = 0.0
+        var y1 = 0.0
+        var y2 = 0.0
+        for (i in x.indices) {
+            val v = f.b0 * x[i] + f.b1 * x1 + f.b2 * x2 - f.a1 * y1 - f.a2 * y2
+            x2 = x1; x1 = x[i]; y2 = y1; y1 = v
+            y[i] = v
+        }
+        return y
+    }
+
+    /** The strongest frequency in a band, and the share of the band's power within [halfWidth] of it. */
+    class Peak(val hz: Double, val share: Double)
+
+    fun spectralPeak(x: DoubleArray, hz: Double, lowHz: Double, highHz: Double, stepHz: Double, halfWidth: Double): Peak? {
+        val n = x.size
+        if (n < 8) return null
+        val steps = ((highHz - lowHz) / stepHz).roundToInt() + 1
+        val power = DoubleArray(steps)
+        val window = DoubleArray(n) { 0.5 - 0.5 * cos(2 * PI * it / (n - 1)) }
+        for (s in 0 until steps) {
+            val w = 2 * PI * (lowHz + s * stepHz) / hz
+            var re = 0.0
+            var im = 0.0
+            for (i in 0 until n) {
+                val v = x[i] * window[i]
+                re += v * cos(w * i)
+                im -= v * sin(w * i)
+            }
+            power[s] = re * re + im * im
+        }
+        val total = power.sum()
+        if (total <= 0) return null
+        var best = 0
+        for (s in 1 until steps) if (power[s] > power[best]) best = s
+        val reach = (halfWidth / stepHz).roundToInt()
+        var near = 0.0
+        for (s in maxOf(0, best - reach)..minOf(steps - 1, best + reach)) near += power[s]
+        // A parabola through the peak and its neighbours places it between two steps.
+        var offset = 0.0
+        if (best in 1 until steps - 1) {
+            val denominator = power[best - 1] - 2 * power[best] + power[best + 1]
+            if (denominator != 0.0) offset = (0.5 * (power[best - 1] - power[best + 1]) / denominator).coerceIn(-0.5, 0.5)
+        }
+        return Peak(lowHz + (best + offset) * stepHz, near / total)
+    }
+
+    /** One heartbeat in the filtered signal: when it peaked, how tall, and when the foot before it was. */
+    class Beat(val peakSeconds: Double, val footSeconds: Double, val height: Double)
+
+    fun beats(pulse: DoubleArray, hz: Double, heartRate: Double): List<Beat> {
+        val minGap = (0.6 * 60.0 / heartRate * hz).toInt().coerceAtLeast(1)
+        val peaks = ArrayList<Int>()
+        var i = 1
+        while (i < pulse.size - 1) {
+            if (pulse[i] > 0 && pulse[i] >= pulse[i - 1] && pulse[i] > pulse[i + 1]) {
+                if (peaks.isEmpty() || i - peaks.last() >= minGap) {
+                    peaks.add(i)
+                } else if (pulse[i] > pulse[peaks.last()]) {
+                    peaks[peaks.size - 1] = i
+                }
+            }
+            i++
+        }
+        val out = ArrayList<Beat>()
+        for (p in 1 until peaks.size) {
+            var foot = peaks[p - 1]
+            for (k in peaks[p - 1]..peaks[p]) if (pulse[k] < pulse[foot]) foot = k
+            out.add(Beat(refine(pulse, peaks[p]) / hz, refine(pulse, foot) / hz, pulse[peaks[p]] - pulse[foot]))
+        }
+        return out
+    }
+
+    /** A turning point placed between samples by a parabola through it and its neighbours. */
+    private fun refine(x: DoubleArray, i: Int): Double {
+        if (i <= 0 || i >= x.size - 1) return i.toDouble()
+        val denominator = x[i - 1] - 2 * x[i] + x[i + 1]
+        if (denominator == 0.0) return i.toDouble()
+        return i + (0.5 * (x[i - 1] - x[i + 1]) / denominator).coerceIn(-0.5, 0.5)
+    }
+
+    fun riseFraction(beats: List<Beat>): Double? {
+        if (beats.size < MIN_BEATS) return null
+        val shares = ArrayList<Double>()
+        for (k in 1 until beats.size) {
+            val period = beats[k].peakSeconds - beats[k - 1].peakSeconds
+            val rise = beats[k].peakSeconds - beats[k].footSeconds
+            if (period > 0 && rise > 0 && rise < period) shares.add(rise / period)
+        }
+        if (shares.size < MIN_BEATS - 2) return null
+        return shares.sorted()[shares.size / 2]
+    }
+
+    /**
+     * Breaths a minute, read from how breathing changes the beats: it speeds and slows them, and it
+     * makes them taller and shorter. Whichever of the two shows the clearer rhythm is used, and null
+     * is returned when neither is clear. Half a minute holds only a handful of breaths, so this is rough.
+     */
+    fun breathing(beats: List<Beat>): Double? {
+        if (beats.size < MIN_BEATS) return null
+        val times = DoubleArray(beats.size - 1) { beats[it + 1].peakSeconds }
+        val gaps = DoubleArray(beats.size - 1) { beats[it + 1].peakSeconds - beats[it].peakSeconds }
+        val heights = DoubleArray(beats.size - 1) { beats[it + 1].height }
+        val candidates = listOfNotNull(breathPeak(times, gaps), breathPeak(times, heights))
+        val best = candidates.maxByOrNull { it.share } ?: return null
+        return if (best.share >= MIN_BREATH_PROMINENCE) best.hz * 60.0 else null
+    }
+
+    private fun breathPeak(times: DoubleArray, values: DoubleArray): Peak? {
+        val span = times.last() - times.first()
+        if (span < 15.0) return null
+        val count = (span * BREATH_RATE_HZ).toInt() + 1
+        val even = DoubleArray(count)
+        var j = 0
+        for (i in 0 until count) {
+            val t = times.first() + i / BREATH_RATE_HZ
+            while (j < times.size - 2 && times[j + 1] < t) j++
+            val gap = times[j + 1] - times[j]
+            val w = if (gap <= 0) 0.0 else ((t - times[j]) / gap).coerceIn(0.0, 1.0)
+            even[i] = values[j] + (values[j + 1] - values[j]) * w
+        }
+        // Take out the mean and any straight-line drift, which would otherwise read as a slow breath.
+        val mid = (count - 1) / 2.0
+        val mean = even.average()
+        var top = 0.0
+        var bottom = 0.0
+        for (i in 0 until count) {
+            top += (i - mid) * (even[i] - mean)
+            bottom += (i - mid) * (i - mid)
+        }
+        val slope = if (bottom > 0) top / bottom else 0.0
+        for (i in 0 until count) even[i] -= mean + slope * (i - mid)
+        if (even.all { abs(it) < 1e-12 }) return null
+        return spectralPeak(even, BREATH_RATE_HZ, BREATH_LOW_HZ, BREATH_HIGH_HZ, 1.0 / 240.0, BREATH_HALF_WIDTH_HZ)
+    }
+}
+
+/** The face region of one camera frame, averaged. [skinShare] and [brightness] only drive the on-screen hint. */
+data class FrameMean(val r: Double, val g: Double, val b: Double, val skinShare: Double, val brightness: Double)
+
+/**
+ * Reads a YUV 4:2:0 camera frame. The region is an ellipse at the centre of the frame, a little
+ * inside the oval drawn on screen, so with the face in the oval it holds forehead, nose and cheeks.
+ */
+object FaceRegion {
+    /** The on-screen oval, as a share of the upright picture's width and height. */
+    const val GUIDE_HALF_WIDTH = 0.27
+    const val GUIDE_HALF_HEIGHT = 0.31
+    private const val INNER = 0.78
+    private const val STEP = 3
+
+    fun mean(
+        y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
+        yRowStride: Int, uvRowStride: Int, uvPixelStride: Int,
+        width: Int, height: Int, rotationDegrees: Int,
+    ): FrameMean? {
+        if (width <= 0 || height <= 0) return null
+        val sideways = rotationDegrees % 180 != 0
+        // The upright picture's width runs along the sensor's height when the frame is sideways.
+        val rx = (if (sideways) GUIDE_HALF_HEIGHT else GUIDE_HALF_WIDTH) * INNER * width
+        val ry = (if (sideways) GUIDE_HALF_WIDTH else GUIDE_HALF_HEIGHT) * INNER * height
+        val cx = width / 2.0
+        val cy = height / 2.0
+        var sumY = 0.0
+        var sumU = 0.0
+        var sumV = 0.0
+        var count = 0
+        var skin = 0
+        var py = (cy - ry).toInt().coerceAtLeast(0)
+        val yEnd = (cy + ry).toInt().coerceAtMost(height - 1)
+        val xStart = (cx - rx).toInt().coerceAtLeast(0)
+        val xEnd = (cx + rx).toInt().coerceAtMost(width - 1)
+        while (py <= yEnd) {
+            val dy = (py - cy) / ry
+            var px = xStart
+            while (px <= xEnd) {
+                val dx = (px - cx) / rx
+                if (dx * dx + dy * dy <= 1.0) {
+                    val yIndex = py * yRowStride + px
+                    val uvIndex = (py / 2) * uvRowStride + (px / 2) * uvPixelStride
+                    if (yIndex < y.limit() && uvIndex < u.limit() && uvIndex < v.limit()) {
+                        val yy = y.get(yIndex).toInt() and 0xFF
+                        val uu = u.get(uvIndex).toInt() and 0xFF
+                        val vv = v.get(uvIndex).toInt() and 0xFF
+                        sumY += yy; sumU += uu; sumV += vv
+                        count++
+                        if (yy > 40 && uu in 77..127 && vv in 133..173) skin++
+                    }
+                }
+                px += STEP
+            }
+            py += STEP
+        }
+        if (count == 0) return null
+        val my = sumY / count
+        val mu = sumU / count - 128.0
+        val mv = sumV / count - 128.0
+        return FrameMean(
+            r = my + 1.402 * mv,
+            g = my - 0.344 * mu - 0.714 * mv,
+            b = my + 1.772 * mu,
+            skinShare = skin.toDouble() / count,
+            brightness = my,
+        )
+    }
+
+    /** What to tell the wearer while they line up, or null when the picture looks usable. */
+    fun hint(frame: FrameMean?): String? = when {
+        frame == null -> "Waiting for the camera"
+        frame.brightness < 55 -> "Too dark. Face a window or a lamp."
+        frame.brightness > 225 -> "Too bright. Turn away from the light a little."
+        frame.skinShare < 0.35 -> "Fill the oval with your face"
+        else -> null
+    }
+}
+
+/** The camera frame as a small upright picture for the screen, so the wearer can line their face up. */
+object FacePreview {
+    class Picture(val argb: IntArray, val width: Int, val height: Int)
+
+    /**
+     * Every [step]th pixel, turned clockwise by [rotationDegrees] to stand upright and flipped left to
+     * right when [mirror] is set, as a front camera's picture is expected to look.
+     */
+    fun picture(
+        y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
+        yRowStride: Int, uvRowStride: Int, uvPixelStride: Int,
+        width: Int, height: Int, rotationDegrees: Int, mirror: Boolean, step: Int,
+    ): Picture? {
+        val ws = width / step
+        val hs = height / step
+        if (ws <= 0 || hs <= 0) return null
+        val turn = ((rotationDegrees % 360) + 360) % 360
+        val sideways = turn == 90 || turn == 270
+        val outWidth = if (sideways) hs else ws
+        val outHeight = if (sideways) ws else hs
+        val out = IntArray(outWidth * outHeight)
+        for (oy in 0 until outHeight) {
+            for (column in 0 until outWidth) {
+                val ox = if (mirror) outWidth - 1 - column else column
+                val sx: Int
+                val sy: Int
+                when (turn) {
+                    90 -> { sx = oy; sy = hs - 1 - ox }
+                    180 -> { sx = ws - 1 - ox; sy = hs - 1 - oy }
+                    270 -> { sx = ws - 1 - oy; sy = ox }
+                    else -> { sx = ox; sy = oy }
+                }
+                val px = sx * step
+                val py = sy * step
+                val yIndex = py * yRowStride + px
+                val uvIndex = (py / 2) * uvRowStride + (px / 2) * uvPixelStride
+                if (yIndex >= y.limit() || uvIndex >= u.limit() || uvIndex >= v.limit()) continue
+                val yy = (y.get(yIndex).toInt() and 0xFF).toDouble()
+                val uu = (u.get(uvIndex).toInt() and 0xFF) - 128.0
+                val vv = (v.get(uvIndex).toInt() and 0xFF) - 128.0
+                val r = (yy + 1.402 * vv).toInt().coerceIn(0, 255)
+                val g = (yy - 0.344 * uu - 0.714 * vv).toInt().coerceIn(0, 255)
+                val b = (yy + 1.772 * uu).toInt().coerceIn(0, 255)
+                out[oy * outWidth + column] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Picture(out, outWidth, outHeight)
+    }
+}
