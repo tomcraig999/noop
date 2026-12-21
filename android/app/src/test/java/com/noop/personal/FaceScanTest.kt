@@ -141,6 +141,37 @@ class FaceScanTest {
         }
     }
 
+    @Test
+    fun aCameraClockThatDisagreesWithThePhoneIsFoundAndCorrected() {
+        // A true 63 a minute, filmed by a camera whose frame times run at 9/8 of real time: the beats
+        // seem further apart than they are, and the rate reads 56.
+        val real = recording(63.0)
+        val fast = real.map { it.copy(tMs = it.tMs * 9 / 8) }
+        val wallSeconds = (real.last().tMs - real.first().tMs) / 1000.0
+        assertEquals(56.0, FaceScanMath.analyse(fast).heartRate!!, 1.5)
+        assertEquals(9.0 / 8.0, FaceScanMath.clockRatio(fast, wallSeconds)!!, 0.001)
+        assertEquals(63.0, FaceScanMath.analyse(FaceScanMath.onPhoneClock(fast, wallSeconds)).heartRate!!, 1.5)
+        // A camera clock within tolerance is left exactly as it is.
+        assertEquals(real, FaceScanMath.onPhoneClock(real, wallSeconds * 1.02))
+        assertEquals(real, FaceScanMath.onPhoneClock(real, 0.0))
+    }
+
+    @Test
+    fun aSecondRateInTheSignalIsReported() {
+        // Two pulses at once, the weaker at 78: the stronger is chosen and the other is named.
+        val a = recording(60.0, amplitude = 0.006, noise = 0.05)
+        val b = recording(78.0, amplitude = 0.004, noise = 0.0, seed = 7)
+        val both = a.zip(b) { x, y -> x.copy(r = x.r + y.r - 150, g = x.g + y.g - 110, b = x.b + y.b - 90) }
+        val reading = FaceScanMath.analyse(both)
+        assertEquals(60.0, reading.heartRate!!, 2.0)
+        assertTrue("others were ${reading.otherRates}", reading.otherRates.any { kotlin.math.abs(it.perMinute - 78.0) < 3.0 })
+        // One clean pulse names no other rate.
+        assertEquals(emptyList<OtherRate>(), FaceScanMath.analyse(recording(66.0, noise = 0.03)).otherRates)
+        val detail = FaceScanText.detail(reading, 1.13)
+        assertTrue(detail, detail.contains("camera clock ran at 1.13 of real time and was corrected") && detail.contains("other rates in the signal: "))
+        assertTrue(FaceScanText.detail(FaceScanMath.analyse(recording(66.0, noise = 0.03)), 1.0).endsWith("camera clock 1.00."))
+    }
+
     // --- skin colour ----------------------------------------------------------------------------
 
     /** A 640 by 480 frame coloured by a function of the pixel. */
@@ -471,7 +502,7 @@ class FaceScanTest {
             FaceScanText.basis(BpEstimate(106, 71, BpBasis(104, 70, 60, 5), BpMethod.HEART_RATE)),
         )
         assertTrue(FaceScanText.basis(BpEstimate(104, 70, BpBasis(104, 70, null, 5), BpMethod.CUFF_ONLY)).contains("no pulse logged"))
-        assertEquals("Your strap read 70. The camera is 9 away from it, so this scan isn't kept.", FaceScanText.strap(StrapCheck.MISMATCH, 61, 70))
+        assertEquals("Your strap read 70, 9 away from the camera. One of the two is off. The scan is kept and marked.", FaceScanText.strap(StrapCheck.MISMATCH, 61, 70))
         assertEquals("About 14 a minute", FaceScanText.breathing(13.6))
         assertEquals("Not clear enough to read", FaceScanText.breathing(null))
         assertTrue(FaceScanText.noBasis(1).contains("you have 1"))

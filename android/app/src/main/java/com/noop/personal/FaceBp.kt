@@ -80,7 +80,7 @@ object FaceBp {
     const val BASIS_DAYS = 90
     const val BASIS_READINGS = 10
     const val BASIS_MIN_READINGS = 3
-    /** The strap and the camera must agree this closely for a scan to be kept. */
+    /** Within this the strap and the camera are said to agree. A scan outside it is kept and marked. */
     const val STRAP_TOLERANCE_BPM = 5
     /** A cuff reading this soon after a scan makes a pair. */
     const val PAIR_WINDOW_SECONDS = 20 * 60L
@@ -245,8 +245,30 @@ object FaceScanText {
 
     fun strap(check: StrapCheck, camera: Int, strap: Int?): String = when (check) {
         StrapCheck.MATCH -> "Your strap read $strap, so the camera agrees with it."
-        StrapCheck.MISMATCH -> "Your strap read $strap. The camera is ${abs(camera - (strap ?: camera))} away from it, so this scan isn't kept."
+        StrapCheck.MISMATCH -> "Your strap read $strap, ${abs(camera - (strap ?: camera))} away from the camera. One of the two is off. The scan is kept and marked."
         StrapCheck.UNCHECKED -> "No live heart rate from the strap, so this wasn't checked against it."
+    }
+
+    /** The line of detail under a result that helps find out why camera and strap disagree. */
+    fun detail(reading: ScanReading, clockRatio: Double?): String {
+        val parts = arrayListOf(
+            "Signal ${(reading.quality * 100).roundToInt()} of 100",
+            "${reading.framesPerSecond.roundToInt()} frames a second",
+        )
+        if (clockRatio != null) {
+            val clock = String.format(java.util.Locale.US, "%.2f", clockRatio)
+            parts += if (abs(clockRatio - 1.0) > FaceScanMath.CLOCK_TOLERANCE) {
+                "camera clock ran at $clock of real time and was corrected"
+            } else {
+                "camera clock $clock"
+            }
+        }
+        if (reading.otherRates.isNotEmpty()) {
+            parts += "other rates in the signal: " + reading.otherRates.joinToString(", ") {
+                "${it.perMinute.roundToInt()} (${(it.share * 100).roundToInt()}% as strong)"
+            }
+        }
+        return parts.joinToString(". ") + "."
     }
 
     fun breathing(perMinute: Double?): String =

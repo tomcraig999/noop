@@ -38,7 +38,12 @@ data class ScanReading(
     val seconds: Double,
     val framesPerSecond: Double,
     val problem: ScanProblem?,
+    /** The next strongest rates in the signal, for telling a wrong pick from a wrong strap. */
+    val otherRates: List<OtherRate> = emptyList(),
 )
+
+/** Another rate present in the pulse signal, and its power as a share of the chosen rate's. */
+data class OtherRate(val perMinute: Double, val share: Double)
 
 object FaceScanMath {
     const val RATE_HZ = 30.0
@@ -58,6 +63,9 @@ object FaceScanMath {
     private const val BREATH_HALF_WIDTH_HZ = 0.035
     private const val MIN_BEATS = 10
     private const val STRENGTH_HALF_BAND_HZ = 0.3
+    private const val OTHER_RATE_MIN_SHARE = 0.25
+    /** The camera's frame clock is trusted when it agrees with the phone's own clock this closely. */
+    const val CLOCK_TOLERANCE = 0.03
 
     fun analyse(samples: List<RgbSample>): ScanReading {
         if (samples.size < 2) return failed(0.0, 0.0, ScanProblem.TOO_SHORT)
@@ -85,7 +93,29 @@ object FaceScanMath {
             seconds = seconds,
             framesPerSecond = fps,
             problem = null,
+            otherRates = peak.others.map { OtherRate(it.first * 60.0, it.second) },
         )
+    }
+
+    /**
+     * How fast the camera's frame clock ran against the phone's own: the span of the frames' own
+     * times over the span of real time between the first and last frame arriving. 1.0 is agreement.
+     */
+    fun clockRatio(samples: List<RgbSample>, wallSeconds: Double): Double? {
+        if (samples.size < 2 || wallSeconds <= 0) return null
+        return (samples.last().tMs - samples.first().tMs) / 1000.0 / wallSeconds
+    }
+
+    /**
+     * The samples with their times stretched onto the phone's clock when the camera's clock disagrees
+     * with it by more than [CLOCK_TOLERANCE]. A heart rate is beats over time, so a frame clock that
+     * runs slow or fast moves the rate by the same share.
+     */
+    fun onPhoneClock(samples: List<RgbSample>, wallSeconds: Double): List<RgbSample> {
+        val ratio = clockRatio(samples, wallSeconds) ?: return samples
+        if (abs(ratio - 1.0) <= CLOCK_TOLERANCE || ratio <= 0) return samples
+        val start = samples.first().tMs
+        return samples.map { it.copy(tMs = start + (it.tMs - start) / ratio) }
     }
 
     private fun failed(seconds: Double, fps: Double, problem: ScanProblem) =
@@ -202,7 +232,7 @@ object FaceScanMath {
     }
 
     /** The strongest frequency in a band, and the share of the band's power within [halfWidth] of it. */
-    class Peak(val hz: Double, val share: Double)
+    class Peak(val hz: Double, val share: Double, val others: List<Pair<Double, Double>> = emptyList())
 
     fun spectralPeak(x: DoubleArray, hz: Double, lowHz: Double, highHz: Double, stepHz: Double, halfWidth: Double): Peak? {
         val n = x.size
@@ -234,7 +264,15 @@ object FaceScanMath {
             val denominator = power[best - 1] - 2 * power[best] + power[best + 1]
             if (denominator != 0.0) offset = (0.5 * (power[best - 1] - power[best + 1]) / denominator).coerceIn(-0.5, 0.5)
         }
-        return Peak(lowHz + (best + offset) * stepHz, near / total)
+        // Other humps in the band: local tops outside the chosen one's reach, strongest first.
+        val others = ArrayList<Pair<Double, Double>>()
+        for (s in 1 until steps - 1) {
+            if (abs(s - best) > 2 * reach && power[s] > power[s - 1] && power[s] >= power[s + 1]) {
+                others.add(lowHz + s * stepHz to power[s] / power[best])
+            }
+        }
+        val strongest = others.sortedByDescending { it.second }.filter { it.second >= OTHER_RATE_MIN_SHARE }.take(2)
+        return Peak(lowHz + (best + offset) * stepHz, near / total, strongest)
     }
 
     /** One heartbeat in the filtered signal: when it peaked, how tall, and when the foot before it was. */

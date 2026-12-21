@@ -105,6 +105,7 @@ private class ScanOutcome(
     val dimRoom: Boolean,
     val skin: SkinReading?,
     val skinNote: String?,
+    val clockRatio: Double? = null,
 )
 
 /** Collects the face's average colour from the camera thread while a scan is measuring. */
@@ -116,8 +117,16 @@ private class ScanSession {
     @Volatile var failure: String? = null
     @Volatile var camera: FaceCamera? = null
     @Volatile var skin = SkinAccumulator()
+    // The phone's own clock when the first and the latest recorded frame arrived.
+    @Volatile private var firstArrival = 0L
+    @Volatile private var lastArrival = 0L
+
+    /** Real seconds between the first and last recorded frame arriving. */
+    fun wallSeconds(): Double = (lastArrival - firstArrival) / 1e9
 
     fun reset() {
+        firstArrival = 0L
+        lastArrival = 0L
         synchronized(samples) { samples.clear() }
         recording = false
         latest = null
@@ -129,7 +138,12 @@ private class ScanSession {
     fun onFrame(mean: FrameMean, timeMs: Double) {
         latest = mean
         frames++
-        if (recording) synchronized(samples) { samples.add(RgbSample(timeMs, mean.r, mean.g, mean.b)) }
+        if (recording) {
+            val arrived = SystemClock.elapsedRealtimeNanos()
+            if (firstArrival == 0L) firstArrival = arrived
+            lastArrival = arrived
+            synchronized(samples) { samples.add(RgbSample(timeMs, mean.r, mean.g, mean.b)) }
+        }
     }
 
     fun taken(): List<RgbSample> = synchronized(samples) { ArrayList(samples) }
@@ -236,9 +250,11 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
         // Read from the camera before the scanning view, and the camera with it, goes away.
         val colourFixed = session.camera?.colourFixed == true
         phase = ScanPhase.WORKING
-        val samples = session.taken()
+        val taken = session.taken()
+        val wallSeconds = session.wallSeconds()
+        val clockRatio = FaceScanMath.clockRatio(taken, wallSeconds)
         val accumulator = session.skin
-        val reading = withContext(Dispatchers.Default) { FaceScanMath.analyse(samples) }
+        val reading = withContext(Dispatchers.Default) { FaceScanMath.analyse(FaceScanMath.onPhoneClock(taken, wallSeconds)) }
         val strapHeartRate = if (strap.size >= MIN_STRAP_SAMPLES) strap.average() else null
         val heartRate = reading.heartRate
         val nowSeconds = System.currentTimeMillis() / 1000
@@ -253,11 +269,13 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
         }
 
         val result = if (heartRate == null) {
-            ScanOutcome(reading, StrapCheck.UNCHECKED, strapHeartRate?.roundToInt(), null, cuff.size, kept = false, dimRoom = dim, skin = null, skinNote = null)
+            ScanOutcome(reading, StrapCheck.UNCHECKED, strapHeartRate?.roundToInt(), null, cuff.size, kept = false, dimRoom = dim, skin = null, skinNote = null, clockRatio = clockRatio)
         } else {
             val check = FaceBp.check(heartRate, strapHeartRate)
             val basis = FaceBp.basis(cuff, nowSeconds)
-            val kept = check != StrapCheck.MISMATCH
+            // A scan with a pulse is always kept. One that disagrees with the strap is marked, not dropped:
+            // the wearer asked for that, and which of the two is off is not known from here.
+            val kept = true
             val estimate = if (kept && basis != null) {
                 FaceBp.estimate(basis, heartRate, reading.riseFraction, FaceBp.pairs(scans, cuff))
             } else {
@@ -288,7 +306,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                 )
                 scans = store.scans()
             }
-            ScanOutcome(reading, check, strapHeartRate?.roundToInt(), estimate, cuff.size, kept, dim, skin, skinNote)
+            ScanOutcome(reading, check, strapHeartRate?.roundToInt(), estimate, cuff.size, kept, dim, skin, skinNote, clockRatio)
         }
         outcome = result
         phase = ScanPhase.RESULT
@@ -610,11 +628,7 @@ private fun ResultCard(outcome: ScanOutcome, onAgain: () -> Unit, onOpenBloodPre
                     }
                     outcome.skinNote?.let { Text(it, style = NoopType.subhead, color = Palette.statusWarning) }
                 }
-                Text(
-                    "Signal ${(reading.quality * 100).roundToInt()} of 100. ${(reading.framesPerSecond).roundToInt()} frames a second.",
-                    style = NoopType.caption,
-                    color = Palette.textTertiary,
-                )
+                Text(FaceScanText.detail(reading, outcome.clockRatio), style = NoopType.caption, color = Palette.textTertiary)
             }
             if (outcome.kept) {
                 NoopButton(text = "Log a cuff reading", fullWidth = true, onClick = onOpenBloodPressure)
@@ -692,7 +706,9 @@ private fun HistoryCard(
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(formatter.format(moment), style = NoopType.subhead, color = Palette.textSecondary)
                         val pressure = if (scan.systolic != null && scan.diastolic != null) "  ${scan.systolic}/${scan.diastolic} est." else ""
-                        Text("${scan.heartRate} bpm$pressure", style = NoopType.subhead, color = Palette.textPrimary)
+                        val strap = scan.strapHeartRate
+                        val gap = if (strap != null && FaceBp.check(scan.heartRate.toDouble(), strap.toDouble()) == StrapCheck.MISMATCH) " (strap $strap)" else ""
+                        Text("${scan.heartRate} bpm$gap$pressure", style = NoopType.subhead, color = Palette.textPrimary)
                     }
                     val skin = if (scan.redness != null && scan.yellowness != null) {
                         String.format(Locale.US, "Redness %.1f · yellowness %.1f", scan.redness, scan.yellowness)
