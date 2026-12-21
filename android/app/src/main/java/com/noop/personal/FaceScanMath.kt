@@ -40,6 +40,13 @@ data class ScanReading(
     val rmssdMs: Double? = null,
     /** What this figure would read from timing noise alone in this scan, in milliseconds. */
     val variationFloorMs: Double? = null,
+    /** How many of the three signs of breathing agreed on [breathing]: 0 when there is no figure. */
+    val breathingSigns: Int = 0,
+    /**
+     * The size of a beat's second ripple against its main swing, as a share (0.12 is 12 percent).
+     * It changes with how elastic the arteries are and how tense the small vessels are.
+     */
+    val pulseShape: Double? = null,
     /** How big the colour change of a beat is, in thousandths of the skin's own colour. */
     val pulseStrength: Double? = null,
     val seconds: Double,
@@ -83,6 +90,14 @@ object FaceScanMath {
     private const val NOISE_BAND_TOP_HZ = 8.0
     private const val MIN_BEATS_FOR_VARIATION = 15
     private const val FLOOR_MARGIN = 1.1
+    /** Two signs of breathing agree when they are no further apart than this, in breaths a minute. */
+    const val BREATH_AGREEMENT = 2.0
+    /** How clear one sign's rhythm must be to be counted. Lower than it would be alone, since two must agree. */
+    private const val MIN_SIGN_PROMINENCE = 0.35
+    /** A sign's peak this many times the band's median power stands clear of noise. */
+    private const val STRONG_SIGN_CONTRAST = 10.0
+    private const val SHAPE_RIPPLE_HALF_BAND_HZ = 0.45
+    private const val SHAPE_CLEAR_OF_NOISE = 3.0
     /** Beat-to-beat variation is shown only when timing noise alone would read no more than this. */
     const val MAX_VARIATION_FLOOR_MS = 15.0
     /** The camera's frame clock is trusted when it agrees with the phone's own clock this closely. */
@@ -110,10 +125,18 @@ object FaceScanMath {
         val beats = beats(pulse, hz, heartRate)
         val colour = colourOfBeat(r, g, b, hz, peak.hz)
         val variation = variation(raw, peak, hz)
+        // Skin colour's own slow rise and fall with each breath: green against red, so that a change
+        // in the light, which moves both alike, does not pass for one.
+        val meanG = g.average()
+        val meanR = r.average()
+        val tint = DoubleArray(g.size) { g[it] / meanG - r[it] / meanR }
+        val breath = breathing(beats, upstrokes(timingBand(raw, peak, hz), peak, hz), tint, hz)
         return ScanReading(
             heartRate = heartRate,
             quality = peak.share,
-            breathing = breathing(beats),
+            breathing = breath?.perMinute,
+            breathingSigns = breath?.signs ?: 0,
+            pulseShape = shape(raw, peak, hz),
             riseFraction = riseFraction(beats),
             rmssdMs = variation?.takeIf { it.floorMs <= MAX_VARIATION_FLOOR_MS }?.rmssdMs,
             variationFloorMs = variation?.floorMs,
@@ -282,7 +305,13 @@ object FaceScanMath {
     }
 
     /** The strongest frequency in a band, and the share of the band's power within [halfWidth] of it. */
-    class Peak(val hz: Double, val share: Double, val others: List<Pair<Double, Double>> = emptyList())
+    class Peak(
+        val hz: Double,
+        val share: Double,
+        val others: List<Pair<Double, Double>> = emptyList(),
+        /** The peak's power over the band's median power. Noise alone seldom reaches 10. */
+        val contrast: Double = 0.0,
+    )
 
     fun spectralPeak(x: DoubleArray, hz: Double, lowHz: Double, highHz: Double, stepHz: Double, halfWidth: Double): Peak? {
         val n = x.size
@@ -322,7 +351,8 @@ object FaceScanMath {
             }
         }
         val strongest = others.sortedByDescending { it.second }.filter { it.second >= OTHER_RATE_MIN_SHARE }.take(2)
-        return Peak(lowHz + (best + offset) * stepHz, near / total, strongest)
+        val median = power.sorted()[steps / 2]
+        return Peak(lowHz + (best + offset) * stepHz, near / total, strongest, if (median > 0) power[best] / median else 0.0)
     }
 
     /** One heartbeat in the filtered signal: when it peaked, how tall, and when the foot before it was. */
@@ -361,6 +391,24 @@ object FaceScanMath {
 
     class Variation(val rmssdMs: Double, val floorMs: Double)
 
+    /** The pulse signal narrowed to the band beat timing is read in. */
+    fun timingBand(raw: DoubleArray, peak: Peak, hz: Double): DoubleArray =
+        bandpass(raw, hz, (peak.hz - VARIATION_HALF_BAND_HZ).coerceAtLeast(0.5), peak.hz + VARIATION_HALF_BAND_HZ)
+
+    /** When each beat's upstroke crosses zero in [narrow], in seconds, leaving out the filter's ringing ends. */
+    fun upstrokes(narrow: DoubleArray, peak: Peak, hz: Double): List<Double> {
+        val edge = (2 * hz).toInt()
+        val minGap = 0.6 / peak.hz
+        val out = ArrayList<Double>()
+        for (i in maxOf(1, edge) until narrow.size - edge) {
+            if (narrow[i - 1] < 0 && narrow[i] >= 0) {
+                val at = (i - 1 + narrow[i - 1] / (narrow[i - 1] - narrow[i])) / hz
+                if (out.isEmpty() || at - out.last() >= minGap) out.add(at)
+            }
+        }
+        return out
+    }
+
     /**
      * Beat-to-beat variation, with a measure of how far it can be trusted.
      *
@@ -396,14 +444,7 @@ object FaceScanMath {
         // Across simulated scans the plain prediction came out about a tenth low, so it is raised by that.
         val floorMs = FLOOR_MARGIN * sqrt(6.0) * noiseInBand / (amplitude * 2 * PI * peak.hz) * 1000.0
 
-        val minGap = 0.6 / peak.hz
-        val beats = ArrayList<Double>()
-        for (i in maxOf(1, edge) until raw.size - edge) {
-            if (narrow[i - 1] < 0 && narrow[i] >= 0) {
-                val at = (i - 1 + narrow[i - 1] / (narrow[i - 1] - narrow[i])) / hz
-                if (beats.isEmpty() || at - beats.last() >= minGap) beats.add(at)
-            }
-        }
+        val beats = upstrokes(narrow, peak, hz)
         if (beats.size < MIN_BEATS_FOR_VARIATION) return null
         val gaps = DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }
         val median = gaps.sorted()[gaps.size / 2]
@@ -450,19 +491,155 @@ object FaceScanMath {
         return shares.sorted()[shares.size / 2]
     }
 
+    class Breathing(val perMinute: Double, val signs: Int)
+
     /**
-     * Breaths a minute, read from how breathing changes the beats: it speeds and slows them, and it
-     * makes them taller and shorter. Whichever of the two shows the clearer rhythm is used, and null
-     * is returned when neither is clear. Half a minute holds only a handful of breaths, so this is rough.
+     * Breaths a minute, from three signs that breathing leaves: it speeds and slows the beats, it
+     * makes them taller and shorter, and it tints the skin a little with each breath. Each sign is
+     * read on its own. A figure is given only when at least two of them land within
+     * [BREATH_AGREEMENT] breaths of each other and at least one of those stands well clear of noise;
+     * it is the average of those that agree. One sign alone is not enough: any of them can pick up
+     * something that is not a breath.
      */
-    fun breathing(beats: List<Beat>): Double? {
-        if (beats.size < MIN_BEATS) return null
-        val times = DoubleArray(beats.size - 1) { beats[it + 1].peakSeconds }
-        val gaps = DoubleArray(beats.size - 1) { beats[it + 1].peakSeconds - beats[it].peakSeconds }
-        val heights = DoubleArray(beats.size - 1) { beats[it + 1].height }
-        val candidates = listOfNotNull(breathPeak(times, gaps), breathPeak(times, heights))
-        val best = candidates.maxByOrNull { it.share } ?: return null
-        return if (best.share >= MIN_BREATH_PROMINENCE) best.hz * 60.0 else null
+    fun breathing(beats: List<Beat>, upstrokes: List<Double>, tint: DoubleArray, hz: Double): Breathing? =
+        agree(breathSigns(beats, upstrokes, tint, hz))
+
+    /** Each sign's own reading: the spacing of the beats, their height, and the skin's tint, in that order where present. */
+    fun breathSigns(beats: List<Beat>, upstrokes: List<Double>, tint: DoubleArray, hz: Double): List<Peak> {
+        val found = ArrayList<Peak>()
+        // Spacing is read from the upstrokes, which are timed more exactly than the beats' rounded tops.
+        if (upstrokes.size >= MIN_BEATS) {
+            val at = DoubleArray(upstrokes.size - 1) { upstrokes[it + 1] }
+            val gaps = DoubleArray(upstrokes.size - 1) { upstrokes[it + 1] - upstrokes[it] }
+            breathPeak(at, gaps)?.let { found.add(it) }
+        }
+        if (beats.size >= MIN_BEATS) {
+            val times = DoubleArray(beats.size - 1) { beats[it + 1].peakSeconds }
+            // Beat heights are read from the skin's tint, not from the combined pulse signal: that
+            // signal is rebuilt in short windows, each scaled on its own, which changes the heights.
+            val swing = bandpass(tint, hz, PULSE_LOW_HZ, PULSE_HIGH_HZ)
+            val heights = DoubleArray(beats.size - 1) { i ->
+                val from = (beats[i].peakSeconds * hz).toInt().coerceIn(0, swing.size - 1)
+                val to = (beats[i + 1].peakSeconds * hz).toInt().coerceIn(from, swing.size - 1)
+                var low = swing[from]
+                var high = swing[from]
+                for (k in from..to) {
+                    if (swing[k] < low) low = swing[k]
+                    if (swing[k] > high) high = swing[k]
+                }
+                high - low
+            }
+            breathPeak(times, heights)?.let { found.add(it) }
+        }
+        tintPeak(tint, hz)?.let { found.add(it) }
+        return found
+    }
+
+    private fun agree(found: List<Peak>): Breathing? {
+        val clear = found.filter { it.share >= MIN_SIGN_PROMINENCE }.sortedBy { it.hz }
+        // The largest run of signs within the agreement of one another that holds at least one sign
+        // standing well clear of noise. Two faint signs can agree by chance; a strong one seldom lies.
+        var best: List<Peak> = emptyList()
+        for (i in clear.indices) {
+            val run = clear.subList(i, clear.size).takeWhile { (it.hz - clear[i].hz) * 60.0 <= BREATH_AGREEMENT }
+            if (run.size > best.size && run.any { it.contrast >= STRONG_SIGN_CONTRAST }) best = run
+        }
+        return if (best.size >= 2) Breathing(best.map { it.hz * 60.0 }.average(), best.size) else null
+    }
+
+    /** The breathing rhythm in the skin's slow tint, looked for after averaging the pulse out. */
+    private fun tintPeak(tint: DoubleArray, hz: Double): Peak? {
+        val block = (hz / BREATH_RATE_HZ).roundToInt().coerceAtLeast(1)
+        val count = tint.size / block
+        if (count / BREATH_RATE_HZ < 15.0) return null
+        val even = DoubleArray(count) { i ->
+            var sum = 0.0
+            for (k in 0 until block) sum += tint[i * block + k]
+            sum / block
+        }
+        return levelled(even)?.let { spectralPeak(it, hz / block, BREATH_LOW_HZ, BREATH_HIGH_HZ, 1.0 / 240.0, BREATH_HALF_WIDTH_HZ) }
+    }
+
+    /**
+     * A series with its mean, slope and bend taken out (a least-squares curve of the second degree),
+     * or null when nothing is left. A slow drift left in would read as a slow breath.
+     */
+    private fun levelled(even: DoubleArray): DoubleArray? {
+        val count = even.size
+        if (count < 4) return null
+        val mid = (count - 1) / 2.0
+        val scale = if (mid > 0) mid else 1.0
+        // Normal equations for y = a + b x + c x^2 with x in [-1, 1]; odd sums vanish by symmetry.
+        var s0 = 0.0
+        var s2 = 0.0
+        var s4 = 0.0
+        var y0 = 0.0
+        var y1 = 0.0
+        var y2 = 0.0
+        for (i in 0 until count) {
+            val x = (i - mid) / scale
+            val x2 = x * x
+            s0 += 1.0; s2 += x2; s4 += x2 * x2
+            y0 += even[i]; y1 += even[i] * x; y2 += even[i] * x2
+        }
+        val b = if (s2 > 0) y1 / s2 else 0.0
+        val determinant = s0 * s4 - s2 * s2
+        val a = if (determinant != 0.0) (y0 * s4 - y2 * s2) / determinant else y0 / s0
+        val c = if (determinant != 0.0) (s0 * y2 - s2 * y0) / determinant else 0.0
+        val out = DoubleArray(count) {
+            val x = (it - mid) / scale
+            even[it] - a - b * x - c * x * x
+        }
+        return if (out.all { abs(it) < 1e-12 }) null else out
+    }
+
+    /**
+     * The second ripple of the pulse against its main swing. Both are measured in their own narrow
+     * band, with the camera noise that falls in each band taken out, and no figure is given when the
+     * ripple does not stand clear of that noise or the heart rate is too fast for the ripple to be
+     * told from noise.
+     */
+    fun shape(raw: DoubleArray, peak: Peak, hz: Double): Double? {
+        val edge = (2 * hz).toInt()
+        if (raw.size < 6 * edge) return null
+        val noiseTop = minOf(NOISE_BAND_TOP_HZ, 0.45 * hz)
+        if (noiseTop - NOISE_BAND_BOTTOM_HZ < 1.0) return null
+        if (2 * peak.hz + SHAPE_RIPPLE_HALF_BAND_HZ > NOISE_BAND_BOTTOM_HZ) return null
+        // Powers are read off the spectrum, not through filters: a filter gentle enough to use here
+        // lets a sixth of the main swing through into the ripple's band, which reads as ripple.
+        val middle = raw.copyOfRange(edge, raw.size - edge)
+        val mean = middle.average()
+        for (i in middle.indices) middle[i] -= mean
+        val noisePerHz = bandPower(middle, hz, NOISE_BAND_BOTTOM_HZ, noiseTop) / (noiseTop - NOISE_BAND_BOTTOM_HZ)
+        val mainLow = (peak.hz - STRENGTH_HALF_BAND_HZ).coerceAtLeast(0.5)
+        val mainHigh = peak.hz + STRENGTH_HALF_BAND_HZ
+        val main = bandPower(middle, hz, mainLow, mainHigh) - noisePerHz * (mainHigh - mainLow)
+        val rippleNoise = noisePerHz * 2 * SHAPE_RIPPLE_HALF_BAND_HZ
+        val rippleMeasured = bandPower(middle, hz, 2 * peak.hz - SHAPE_RIPPLE_HALF_BAND_HZ, 2 * peak.hz + SHAPE_RIPPLE_HALF_BAND_HZ)
+        if (main <= 0 || rippleMeasured < SHAPE_CLEAR_OF_NOISE * rippleNoise) return null
+        return sqrt((rippleMeasured - rippleNoise) / main)
+    }
+
+    /** The power of [x] between two frequencies, summed off its spectrum in steps of a sixtieth of a hertz. */
+    private fun bandPower(x: DoubleArray, hz: Double, lowHz: Double, highHz: Double): Double {
+        val n = x.size
+        val window = DoubleArray(n) { 0.5 - 0.5 * cos(2 * PI * it / (n - 1)) }
+        val step = 1.0 / 60.0
+        var total = 0.0
+        var f = lowHz
+        while (f <= highHz) {
+            val w = 2 * PI * f / hz
+            var re = 0.0
+            var im = 0.0
+            for (i in 0 until n) {
+                val v = x[i] * window[i]
+                re += v * cos(w * i)
+                im -= v * sin(w * i)
+            }
+            total += (re * re + im * im) * step
+            f += step
+        }
+        return total
     }
 
     private fun breathPeak(times: DoubleArray, values: DoubleArray): Peak? {
@@ -478,19 +655,9 @@ object FaceScanMath {
             val w = if (gap <= 0) 0.0 else ((t - times[j]) / gap).coerceIn(0.0, 1.0)
             even[i] = values[j] + (values[j + 1] - values[j]) * w
         }
-        // Take out the mean and any straight-line drift, which would otherwise read as a slow breath.
-        val mid = (count - 1) / 2.0
-        val mean = even.average()
-        var top = 0.0
-        var bottom = 0.0
-        for (i in 0 until count) {
-            top += (i - mid) * (even[i] - mean)
-            bottom += (i - mid) * (i - mid)
-        }
-        val slope = if (bottom > 0) top / bottom else 0.0
-        for (i in 0 until count) even[i] -= mean + slope * (i - mid)
-        if (even.all { abs(it) < 1e-12 }) return null
-        return spectralPeak(even, BREATH_RATE_HZ, BREATH_LOW_HZ, BREATH_HIGH_HZ, 1.0 / 240.0, BREATH_HALF_WIDTH_HZ)
+        // The mean and any straight-line drift come out first; a drift would read as a slow breath.
+        val flat = levelled(even) ?: return null
+        return spectralPeak(flat, BREATH_RATE_HZ, BREATH_LOW_HZ, BREATH_HIGH_HZ, 1.0 / 240.0, BREATH_HALF_WIDTH_HZ)
     }
 }
 
@@ -621,4 +788,30 @@ object FacePreview {
         }
         return Picture(out, outWidth, outHeight)
     }
+}
+
+/** When a scan may start measuring: once the camera's picture has stopped changing brightness. */
+object ScanTiming {
+    /** How long the brightness must have held steady, in seconds. */
+    const val STEADY_SECONDS = 1.0
+    /** Steady means the brightest and darkest moments of that time differ by no more than this share. */
+    const val STEADY_SHARE = 0.008
+    /** Measuring starts this long after the earliest moment it could, steady or not. */
+    const val MAX_EXTRA_WAIT_SECONDS = 5.0
+    private const val MIN_READINGS = 6
+
+    /** [history] is (seconds, brightness) pairs, oldest first. */
+    fun steady(history: List<Pair<Double, Double>>, now: Double): Boolean {
+        val recent = history.filter { it.first > now - STEADY_SECONDS && it.first <= now }
+        if (recent.size < MIN_READINGS) return false
+        if ((history.firstOrNull()?.first ?: now) > now - STEADY_SECONDS) return false
+        val low = recent.minOf { it.second }
+        val high = recent.maxOf { it.second }
+        val mean = recent.map { it.second }.average()
+        return mean > 0 && (high - low) / mean <= STEADY_SHARE
+    }
+
+    /** Whether to start measuring at [now], given the earliest allowed moment [earliest]. */
+    fun shouldStart(history: List<Pair<Double, Double>>, now: Double, earliest: Double): Boolean =
+        now >= earliest && (steady(history, now) || now >= earliest + MAX_EXTRA_WAIT_SECONDS)
 }

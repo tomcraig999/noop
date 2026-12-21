@@ -83,6 +83,7 @@ import kotlin.math.roundToInt
 // wearer's phone in normal light; dim-room mode has not been run by its author.
 
 private const val SETTLE_SECONDS = 3.0
+private const val HOLD_AT = 2.0
 private const val MEASURE_SECONDS = 30.0
 private const val CAMERA_START_SECONDS = 6.0
 private const val MIN_STRAP_SAMPLES = 10
@@ -176,6 +177,8 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
     var dimRoom by remember { mutableStateOf(store.dimRoom) }
     var lampOn by remember { mutableStateOf(true) }
     var elapsed by remember { mutableStateOf(0.0) }
+    // When measuring began, in seconds from the start of the scan; null while the picture settles.
+    var measuringSince by remember { mutableStateOf<Double?>(null) }
     var hint by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<ScanOutcome?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -206,6 +209,9 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
         session.reset()
         failure = null
         lampOn = true
+        measuringSince = null
+        val brightnessHistory = ArrayList<Pair<Double, Double>>()
+        var measureStart = 0.0
         val strap = ArrayList<Int>()
         val dark = ArrayList<Double>()
         val lit = ArrayList<Double>()
@@ -232,14 +238,23 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                 val brightness = session.latest?.brightness
                 if (brightness != null) {
                     if (now >= DIM_DARK_READ_FROM && now < DIM_DARK_UNTIL) dark.add(brightness)
-                    if (now >= settle && now < settle + DIM_LIT_READ_SECONDS) lit.add(brightness)
+                    if (measuring && now < measureStart + DIM_LIT_READ_SECONDS) lit.add(brightness)
                 }
+            } else if (!held && now >= HOLD_AT) {
+                session.camera?.holdExposure()
+                held = true
             }
-            if (!measuring && now >= settle) {
-                if (!dim) session.camera?.holdExposure()
+            // Brightness is followed from the moment the lamp, if any, is back on for good.
+            val watching = if (dim) now >= DIM_DARK_UNTIL else held
+            if (!measuring && watching) session.latest?.brightness?.let { brightnessHistory.add(now to it) }
+            // Measuring starts once the picture has stopped changing brightness, so the camera's own
+            // settling is not recorded as part of the scan.
+            if (!measuring && ScanTiming.shouldStart(brightnessHistory, now, settle)) {
                 session.recording = true
                 session.camera?.collectSkin = dim
                 measuring = true
+                measureStart = now
+                measuringSince = now
             }
             if (measuring && now - lastStrapAt >= 1.0) {
                 lastStrapAt = now
@@ -247,7 +262,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                 val bpm = viewModel.bpm.value
                 if (live.bonded && live.worn && bpm != null && bpm >= 30) strap.add(bpm)
             }
-            if (now >= settle + MEASURE_SECONDS) break
+            if (measuring && now >= measureStart + MEASURE_SECONDS) break
             delay(100)
         }
         session.recording = false
@@ -303,6 +318,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                         method = estimate?.method ?: BpMethod.CUFF_ONLY,
                         strength = reading.pulseStrength,
                         rmssd = reading.rmssdMs,
+                        shape = reading.pulseShape,
                         redness = skin?.redness,
                         yellowness = skin?.yellowness,
                         evenness = skin?.evenness,
@@ -340,9 +356,9 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
                     onStart = { start() },
                 )
                 ScanPhase.SCANNING -> if (dimRoom) {
-                    DimRoomScan(session = session, elapsed = elapsed, lampOn = lampOn, hint = hint, onCancel = { cancel() })
+                    DimRoomScan(session = session, elapsed = elapsed, since = measuringSince, lampOn = lampOn, hint = hint, onCancel = { cancel() })
                 } else {
-                    ScanningCard(session = session, elapsed = elapsed, hint = hint, onCancel = { cancel() })
+                    ScanningCard(session = session, elapsed = elapsed, since = measuringSince, hint = hint, onCancel = { cancel() })
                 }
                 ScanPhase.WORKING -> NoopCard {
                     Text("Reading the recording", style = NoopType.headline, color = Palette.textPrimary)
@@ -354,6 +370,7 @@ fun FaceScanScreen(viewModel: AppViewModel, onOpenBloodPressure: () -> Unit = {}
             if (phase != ScanPhase.SCANNING) {
                 BaselineCard(FaceBaseline.lines(scans))
                 AccuracyCard(FaceBp.accuracy(FaceBp.pairs(scans, cuff)))
+                FaceScanText.strapGap(scans)?.let { StrapGapCard(it) }
                 HistoryCard(
                     scans = scans,
                     zone = zone,
@@ -379,7 +396,7 @@ private fun IntroCard(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             PersonalCardLabel("How it works")
             Text(
-                "The front camera watches the colour of your face for about 35 seconds and reads your pulse from it.",
+                "The front camera watches the colour of your face for about 35 seconds and reads your pulse from it. It starts measuring once the picture has settled.",
                 style = NoopType.body,
                 color = Palette.textPrimary,
             )
@@ -418,14 +435,18 @@ private fun IntroCard(
 }
 
 @Composable
-private fun ScanningCard(session: ScanSession, elapsed: Double, hint: String?, onCancel: () -> Unit) {
-    val measuring = elapsed >= SETTLE_SECONDS
-    val progress = ((elapsed - SETTLE_SECONDS) / MEASURE_SECONDS).coerceIn(0.0, 1.0).toFloat()
-    val left = (SETTLE_SECONDS + MEASURE_SECONDS - elapsed).coerceAtLeast(0.0).roundToInt()
+private fun ScanningCard(session: ScanSession, elapsed: Double, since: Double?, hint: String?, onCancel: () -> Unit) {
+    val measuring = since != null
+    val progress = if (since == null) 0f else ((elapsed - since) / MEASURE_SECONDS).coerceIn(0.0, 1.0).toFloat()
+    val left = if (since == null) 0 else (since + MEASURE_SECONDS - elapsed).coerceAtLeast(0.0).roundToInt()
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             Text(
-                if (measuring) "Hold still. $left seconds left." else "Line your face up in the oval",
+                when {
+                    measuring -> "Hold still. $left seconds left."
+                    elapsed >= SETTLE_SECONDS -> "Hold still. Waiting for the picture to settle."
+                    else -> "Line your face up in the oval"
+                },
                 style = NoopType.headline,
                 color = Palette.textPrimary,
             )
@@ -452,10 +473,10 @@ private fun ScanningCard(session: ScanSession, elapsed: Double, hint: String?, o
  * are light and its absence, not styling.
  */
 @Composable
-private fun DimRoomScan(session: ScanSession, elapsed: Double, lampOn: Boolean, hint: String?, onCancel: () -> Unit) {
-    val measuring = elapsed >= DIM_SETTLE_SECONDS
-    val progress = ((elapsed - DIM_SETTLE_SECONDS) / MEASURE_SECONDS).coerceIn(0.0, 1.0).toFloat()
-    val left = (DIM_SETTLE_SECONDS + MEASURE_SECONDS - elapsed).coerceAtLeast(0.0).roundToInt()
+private fun DimRoomScan(session: ScanSession, elapsed: Double, since: Double?, lampOn: Boolean, hint: String?, onCancel: () -> Unit) {
+    val measuring = since != null
+    val progress = if (since == null) 0f else ((elapsed - since) / MEASURE_SECONDS).coerceIn(0.0, 1.0).toFloat()
+    val left = if (since == null) 0 else (since + MEASURE_SECONDS - elapsed).coerceAtLeast(0.0).roundToInt()
     val lamp = if (lampOn) Color.White else Color.Black
     val ink = if (lampOn) Color.Black else Color.White
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -469,6 +490,7 @@ private fun DimRoomScan(session: ScanSession, elapsed: Double, lampOn: Boolean, 
                 when {
                     !lampOn -> "Checking the room's light"
                     measuring -> "Hold still. $left seconds left."
+                    elapsed >= DIM_SETTLE_SECONDS -> "Hold still. Waiting for the picture to settle."
                     else -> "Line your face up in the oval"
                 },
                 style = NoopType.headline,
@@ -601,7 +623,8 @@ private fun ResultCard(outcome: ScanOutcome, onAgain: () -> Unit, onOpenBloodPre
                     color = if (outcome.check == StrapCheck.MISMATCH) Palette.statusWarning else Palette.textSecondary,
                 )
                 if (outcome.kept) {
-                    Figure(label = "Breathing, rough", value = FaceScanText.breathing(reading.breathing), unit = "")
+                    Figure(label = "Breathing", value = FaceScanText.breathing(reading.breathing), unit = "")
+                    Text(FaceScanText.breathingSigns(reading), style = NoopType.caption, color = Palette.textTertiary)
                     val estimate = outcome.estimate
                     if (estimate != null) {
                         Figure(label = "Blood pressure, estimated", value = "${estimate.systolic}/${estimate.diastolic}", unit = "mmHg")
@@ -619,8 +642,8 @@ private fun ResultCard(outcome: ScanOutcome, onAgain: () -> Unit, onOpenBloodPre
                     reading.pulseStrength?.let {
                         Figure(label = "Pulse strength", value = String.format(Locale.US, "%.1f", it), unit = "")
                     }
-                    reading.riseFraction?.let {
-                        Figure(label = "Pulse rise, share of each beat", value = "${(it * 100).roundToInt()}", unit = "%")
+                    reading.pulseShape?.let {
+                        Figure(label = "Pulse shape, second ripple against the beat", value = "${(it * 100).roundToInt()}", unit = "%")
                     }
                     val skin = outcome.skin
                     if (skin != null) {
@@ -701,6 +724,16 @@ private fun BaselineCard(lines: List<BaselineLine>) {
                 style = NoopType.caption,
                 color = Palette.textTertiary,
             )
+        }
+    }
+}
+
+@Composable
+private fun StrapGapCard(text: String) {
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Strap against camera")
+            Text(text, style = NoopType.subhead, color = Palette.textPrimary)
         }
     }
 }

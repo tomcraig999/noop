@@ -34,6 +34,11 @@ class FaceScanTest {
         seed: Long = 7,
         amplitude: Double = 0.004,
         rateSwing: Double = 0.05,
+        heightSwing: Double = 0.3,
+        /** The second ripple of each beat, as a share of its main swing. */
+        ripple: Double = 0.35,
+        /** How much each breath tints the skin, in the pulse's own colour, against one beat's swing. */
+        tintSwing: Double = 0.0,
     ): List<RgbSample> {
         val random = Random(seed)
         val out = ArrayList<RgbSample>()
@@ -44,10 +49,10 @@ class FaceScanTest {
             val breath = sin(2 * PI * breathsPerMinute / 60.0 * t)
             if (heartRate != null) phase += 2 * PI * heartRate / 60.0 * (1 + rateSwing * breath) * (t - last)
             last = t
-            val beat = if (heartRate == null) 0.0 else (sin(phase) + 0.35 * sin(2 * phase + 0.9)) * (1 + 0.3 * breath)
+            val beat = if (heartRate == null) 0.0 else (sin(phase) + ripple * sin(2 * phase + 0.9)) * (1 + heightSwing * breath)
             val light = 1 + 0.03 * sin(2 * PI * 0.23 * t) + 0.01 * t / seconds +
                 (if (flickerHz > 0) 0.02 * sin(2 * PI * flickerHz * t) else 0.0)
-            val pulse = amplitude * beat
+            val pulse = amplitude * (beat + tintSwing * breath)
             out.add(
                 RgbSample(
                     tMs = t * 1000,
@@ -109,6 +114,84 @@ class FaceScanTest {
             assertNotNull("breathing $breaths not read", reading.breathing)
             assertEquals("breathing $breaths", breaths, reading.breathing!!, 2.0)
         }
+    }
+
+    @Test
+    fun breathingNeedsTwoSignsToAgree() {
+        // All three signs present: spacing, height and tint.
+        val all = FaceScanMath.analyse(recording(62.0, breathsPerMinute = 13.0, noise = 0.03, tintSwing = 1.0))
+        assertEquals(13.0, all.breathing!!, 1.5)
+        assertEquals(3, all.breathingSigns)
+        // Height and tint, with the heart itself beating evenly: two signs are enough. (A third can
+        // still show, because taller and shorter beats cross zero a touch earlier and later.)
+        val two = FaceScanMath.analyse(recording(62.0, breathsPerMinute = 16.0, noise = 0.03, rateSwing = 0.0, tintSwing = 1.0))
+        assertEquals(16.0, two.breathing!!, 1.5)
+        assertTrue(two.breathingSigns >= 2)
+        // One sign alone gives no figure, whichever sign it is.
+        assertNull(FaceScanMath.analyse(recording(62.0, noise = 0.03, rateSwing = 0.0, heightSwing = 0.0, tintSwing = 1.0)).breathing)
+        assertNull(FaceScanMath.analyse(recording(62.0, noise = 0.03, rateSwing = 0.0, tintSwing = 0.0)).breathing)
+        // No breathing in the recording at all. The light in every simulated recording drifts at 13.8
+        // a minute, a breathing-like rate; it moves all colours alike and must not count as a sign.
+        val none = FaceScanMath.analyse(recording(62.0, noise = 0.03, rateSwing = 0.0, heightSwing = 0.0))
+        assertNull("read ${none.breathing}", none.breathing)
+        assertEquals(0, none.breathingSigns)
+        assertTrue(FaceScanText.breathingSigns(all).startsWith("3 of 3 signs of breathing agree"))
+        assertTrue(FaceScanText.breathingSigns(none).contains("this time they didn't"))
+    }
+
+    @Test
+    fun pulseShapeFollowsTheInjectedRipple() {
+        for (ripple in listOf(0.10, 0.20, 0.35, 0.50)) {
+            val shape = FaceScanMath.analyse(recording(60.0, ripple = ripple, noise = 0.01)).pulseShape
+            assertNotNull("ripple $ripple", shape)
+            assertEquals("ripple $ripple", ripple, shape!!, 0.06)
+        }
+        // A beat with no second ripple gives no figure, or one near nothing.
+        val plain = FaceScanMath.analyse(recording(60.0, ripple = 0.0, noise = 0.01)).pulseShape
+        assertTrue("plain beat read $plain", plain == null || plain < 0.05)
+        // Under heavy noise the ripple is not claimed unless it stands clear of the noise.
+        for (seed in 1L..4L) {
+            val noisy = FaceScanMath.analyse(recording(60.0, ripple = 0.10, noise = 0.3, seed = seed)).pulseShape
+            assertTrue("seed $seed read $noisy", noisy == null || noisy < 0.6)
+        }
+        // At a fast heart rate the ripple sits where noise is measured, so none is given.
+        assertNull(FaceScanMath.analyse(recording(120.0, ripple = 0.35, noise = 0.01)).pulseShape)
+    }
+
+    @Test
+    fun measuringStartsWhenThePictureIsSteadyOrAfterTheLongestWait() {
+        fun history(from: Double, to: Double, level: (Double) -> Double) =
+            generateSequence(from) { it + 0.1 }.takeWhile { it <= to + 1e-9 }.map { it to level(it) }.toList()
+        // Still falling: exposure is settling.
+        val falling = history(2.0, 4.0) { 120.0 - 3.0 * (it - 2.0) }
+        assertEquals(false, ScanTiming.steady(falling, 4.0))
+        assertEquals(false, ScanTiming.shouldStart(falling, 4.0, earliest = 3.0))
+        // Flat for the last second: steady, but not before the earliest moment allowed.
+        val settled = history(2.0, 4.5) { if (it < 3.4) 120.0 - 3.0 * (it - 2.0) else 115.8 + 0.1 * kotlin.math.sin(it * 6) }
+        assertTrue(ScanTiming.steady(settled, 4.5))
+        assertTrue(ScanTiming.shouldStart(settled, 4.5, earliest = 3.0))
+        assertEquals(false, ScanTiming.shouldStart(settled, 4.5, earliest = 5.0))
+        // Never steady: it starts anyway once the longest wait is up.
+        val restless = history(2.0, 8.0) { 120.0 + 5.0 * kotlin.math.sin(it * 3) }
+        assertEquals(false, ScanTiming.shouldStart(restless, 7.9, earliest = 3.0))
+        assertTrue(ScanTiming.shouldStart(restless, 8.0, earliest = 3.0))
+        // Too little history is never steady.
+        assertEquals(false, ScanTiming.steady(history(3.6, 4.0) { 120.0 }, 4.0))
+        assertEquals(false, ScanTiming.steady(emptyList(), 4.0))
+    }
+
+    @Test
+    fun strapAgainstCameraOverRecentScans() {
+        fun withStrap(i: Int, camera: Int, strap: Int?) = scan(now + i * 600L, camera, 104, 70).copy(strapHeartRate = strap)
+        assertNull(FaceScanText.strapGap(listOf(withStrap(0, 56, 63), withStrap(1, 56, 60), withStrap(2, 57, null))))
+        assertEquals(
+            "Over your last 3 scans with a strap reading, the strap read 4.7 higher than the camera on average (from 3 higher to 7 higher). The gap is on the same side every time, so one of them reads consistently off. Try a scan with the strap arm resting on a table.",
+            FaceScanText.strapGap(listOf(withStrap(0, 56, 63), withStrap(1, 56, 60), withStrap(2, 57, null), withStrap(3, 56, 59))),
+        )
+        val close = FaceScanText.strapGap(listOf(withStrap(0, 60, 61), withStrap(1, 62, 61), withStrap(2, 58, 59)))!!
+        assertTrue(close, close.contains("from 1 lower to 1 higher") && close.endsWith("The two agree."))
+        val mixed = FaceScanText.strapGap(listOf(withStrap(0, 60, 66), withStrap(1, 66, 61), withStrap(2, 58, 66)))!!
+        assertTrue(mixed, mixed.endsWith("points to chance more than a fault."))
     }
 
     @Test
@@ -610,7 +693,7 @@ class FaceScanTest {
         val scans = listOf(
             scan(now, 62, 105, 71),
             scan(now + 60, 58, null, null, rise = null).copy(strapHeartRate = null, breathing = null),
-            scan(now + 120, 61, 104, 70).copy(strength = 4.2, rmssd = 38.0, redness = 12.4, yellowness = 16.1, evenness = 0.8, shine = 2.5, dimRoom = true),
+            scan(now + 120, 61, 104, 70).copy(strength = 4.2, rmssd = 38.0, shape = 0.12, redness = 12.4, yellowness = 16.1, evenness = 0.8, shine = 2.5, dimRoom = true),
         )
         assertEquals(scans, FaceScanCodec.decode(FaceScanCodec.encode(scans)))
         assertEquals(emptyList<StoredScan>(), FaceScanCodec.decode("not json"))

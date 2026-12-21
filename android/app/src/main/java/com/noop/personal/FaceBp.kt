@@ -58,6 +58,8 @@ data class StoredScan(
     val method: BpMethod,
     val strength: Double? = null,
     val rmssd: Double? = null,
+    /** The pulse's second ripple against its main swing, as a share. */
+    val shape: Double? = null,
     /** Skin figures, present only for a dim-room scan whose room-light check passed. */
     val redness: Double? = null,
     val yellowness: Double? = null,
@@ -284,6 +286,42 @@ object FaceScanText {
     fun breathing(perMinute: Double?): String =
         if (perMinute == null) "Not clear enough to read" else "About ${perMinute.roundToInt()} a minute"
 
+    /** The note under the breathing figure. */
+    fun breathingSigns(reading: ScanReading): String = if (reading.breathing == null) {
+        "Breathing shows in the spacing of the beats, their height and the skin's tint. A figure needs two of the three to agree, and this time they didn't."
+    } else {
+        "${reading.breathingSigns} of 3 signs of breathing agree: the spacing of the beats, their height and the skin's tint."
+    }
+
+    /**
+     * How the strap's live heart rate has compared with the camera's over recent scans, or null with
+     * fewer than [STRAP_GAP_MIN] scans that have both.
+     */
+    fun strapGap(scans: List<StoredScan>): String? {
+        val gaps = scans.sortedBy { it.at }.mapNotNull { s -> s.strapHeartRate?.let { it - s.heartRate } }.takeLast(STRAP_GAP_SCANS)
+        if (gaps.size < STRAP_GAP_MIN) return null
+        val mean = gaps.average()
+        fun side(beats: Int) = when {
+            beats > 0 -> "$beats higher"
+            beats < 0 -> "${-beats} lower"
+            else -> "the same"
+        }
+        val average = when {
+            mean >= 0.5 -> "${one(mean)} higher than"
+            mean <= -0.5 -> "${one(-mean)} lower than"
+            else -> "the same as"
+        }
+        val verdict = when {
+            abs(mean) <= 2.0 -> "The two agree."
+            gaps.all { it > 0 } || gaps.all { it < 0 } -> "The gap is on the same side every time, so one of them reads consistently off. Try a scan with the strap arm resting on a table."
+            else -> "The gap changes side from scan to scan, which points to chance more than a fault."
+        }
+        return "Over your last ${gaps.size} scans with a strap reading, the strap read $average the camera on average (from ${side(gaps.min())} to ${side(gaps.max())}). $verdict"
+    }
+
+    const val STRAP_GAP_SCANS = 10
+    const val STRAP_GAP_MIN = 3
+
     fun basis(estimate: BpEstimate): String {
         val b = estimate.basis
         val from = "Starts from your last ${b.readings} cuff readings (${b.systolic}/${b.diastolic})"
@@ -388,6 +426,7 @@ object FaceScanCodec {
             s.basisPulse?.let { o.put("bpulse", it) }
             s.strength?.let { o.put("str", it) }
             s.rmssd?.let { o.put("rmssd", it) }
+            s.shape?.let { o.put("shape", it) }
             s.redness?.let { o.put("red", it) }
             s.yellowness?.let { o.put("yel", it) }
             s.evenness?.let { o.put("even", it) }
@@ -418,6 +457,7 @@ object FaceScanCodec {
                 method = BpMethod.fromKey(o.optString("m")),
                 strength = number(o, "str"),
                 rmssd = number(o, "rmssd"),
+                shape = number(o, "shape"),
                 redness = number(o, "red"),
                 yellowness = number(o, "yel"),
                 evenness = number(o, "even"),
@@ -444,6 +484,9 @@ object FaceScanExport {
         line("camera clock against phone clock", clockRatio)
         line("daytime hrv ms", reading.rmssdMs)
         line("beat timing floor ms", reading.variationFloorMs)
+        line("breathing", reading.breathing)
+        line("breathing signs agreeing", reading.breathingSigns)
+        line("pulse shape", reading.pulseShape)
         line("green to red", reading.greenToRed)
         line("blue to red", reading.blueToRed)
         line("other rates", reading.otherRates.joinToString("; ") { "${it.perMinute} x ${it.share}" })
