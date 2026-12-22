@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.SportsGymnastics
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Notifications
@@ -161,6 +162,8 @@ internal enum class Destination(
     PersonalVoice("personal_voice", R.string.nav_personal_voice, Icons.Filled.Notifications),
     // Fork-only: a camera reading of pulse and breathing, with a cuff-anchored blood pressure estimate.
     PersonalFaceScan("personal_face", R.string.nav_personal_face, Icons.Filled.Face),
+    // Fork-only: strength trainer.
+    PersonalStrength("personal_strength", R.string.nav_personal_strength, Icons.Filled.SportsGymnastics),
     // Fork-only: the wearer's averages beside published reference figures.
     Norms("norms", R.string.nav_norms, Icons.Filled.Groups),
     // Fork-only: the week in review with the fork's own figures added.
@@ -276,7 +279,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
         Destination.Insights, Destination.Explore, Destination.Compare,
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
-        Destination.Live, Destination.Workouts, Destination.Health, Destination.VitalSigns,
+        Destination.Live, Destination.Workouts, Destination.PersonalStrength, Destination.Health, Destination.VitalSigns,
         Destination.LabBook, Destination.BloodPressure, Destination.PersonalFaceScan, Destination.Movement, Destination.Meals, Destination.HeartRateRecovery, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
@@ -820,6 +823,8 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         onOpenFaceScan = { nav.navigateTopLevel(Destination.PersonalFaceScan.route) },
                     )
                 }
+                // Fork-only: strength trainer.
+                composable(Destination.PersonalStrength.route) { com.noop.personal.StrengthScreen(viewModel) }
                 composable(Destination.PersonalFaceScan.route) {
                     com.noop.personal.FaceScanScreen(
                         viewModel,

@@ -1,0 +1,12 @@
+Strength trainer exercise library (fork-only)
+
+Exercise names, muscles, equipment, instructions and photos:
+  Free Exercise DB, https://github.com/yuhonas/free-exercise-db
+  Released into the public domain under the Unlicense.
+
+Which exercises work one side at a time, where a name matched:
+  MoveKit Open Exercise Database, https://movekit-dev.github.io/exercise-database/
+  Metadata licensed CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
+The library is rebuilt with android/personal-tools/build_strength_library.py.
+Photos are resized to 480 pixels wide. Nothing is fetched while the app runs.
