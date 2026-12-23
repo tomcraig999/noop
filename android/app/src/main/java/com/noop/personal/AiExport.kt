@@ -56,7 +56,14 @@ data class ExportInput(
     val appWrittenAnswers: Set<String> = emptySet(),
     /** The Effort log-map denominator in use, for the daily load figure. null leaves load out. */
     val loadDenominator: Double? = null,
+    /** Imported scale readings by day, and the strength trainer's sessions with its exercise library. */
+    val body: List<BodyDay> = emptyList(),
+    val strength: List<DoneSession> = emptyList(),
+    val exercises: List<Exercise> = emptyList(),
 )
+
+/** One day's imported scale reading. Either figure may be missing. */
+data class BodyDay(val day: String, val weightKg: Double?, val bodyFatPct: Double?)
 
 /**
  * Builds the file an AI agent reads: a short guide in plain English, then every figure as one JSON
@@ -86,6 +93,8 @@ object AiExportBuilder {
         "A night's figures (sleep, hrv_ms, resting_hr, recovery_pct) are filed under the day the night ended.",
         "A journal answer is filed under the day AFTER the thing it describes, which is the app's convention: something done on the 3rd appears under the 4th.",
         "Workouts named Sauna, Steam room or Hot bath are heat sessions. Their heart rate is left out of effort.",
+        "body holds weigh-ins imported from a bathroom scale's app, one entry per day weighed. body_fat_pct is the scale's own estimate from a small current through the feet: it moves with hydration, so follow its trend over weeks, not single readings.",
+        "strength holds sessions from the app's strength trainer, as the wearer logged them set by set. A set with no weight_kg was bodyweight. A set with seconds was a hold. The same session also appears in workouts, where its heart rate and load are.",
         "Times are local to the person. Empty or missing fields mean the app has no value, not zero.",
     )
 
@@ -111,6 +120,65 @@ object AiExportBuilder {
             out.put(o)
         }
         return out
+    }
+
+    private fun bodyJson(input: ExportInput, cutoffKey: String): JSONArray {
+        val out = JSONArray()
+        for (b in input.body.sortedBy { it.day }) {
+            if (b.day < cutoffKey || (b.weightKg == null && b.bodyFatPct == null)) continue
+            val o = JSONObject().put("day", b.day)
+            b.weightKg?.let { o.put("weight_kg", round1(it)) }
+            b.bodyFatPct?.let { o.put("body_fat_pct", round1(it)) }
+            out.put(o)
+        }
+        return out
+    }
+
+    private fun strengthJson(input: ExportInput, cutoffKey: String, zone: ZoneId): JSONArray {
+        val byId = input.exercises.associateBy { it.id }
+        val out = JSONArray()
+        for (s in input.strength.sortedBy { it.startMs }) {
+            if (MealInsights.dayKey(s.startMs / 1000L, zone) < cutoffKey) continue
+            val list = JSONArray()
+            // Exercises in the order they were first done; a set keeps its place within its exercise.
+            for ((id, sets) in s.sets.groupBy { it.exerciseId }) {
+                val exercise = byId[id]
+                val setsJson = JSONArray()
+                for (set in sets) {
+                    val o = JSONObject()
+                    set.weightKg?.let { o.put("weight_kg", it) }
+                    o.put(if (exercise?.timed == true) "seconds" else "reps", set.reps)
+                    setsJson.put(o)
+                }
+                val e = JSONObject().put("exercise", exercise?.name ?: id)
+                exercise?.let { e.put("area", it.slot.area.label).put("movement", it.slot.label).put("each_side", it.oneSided) }
+                list.put(e.put("sets", setsJson))
+            }
+            out.put(
+                JSONObject().put("start", iso(s.startMs / 1000L, zone)).put("end", iso(s.endMs / 1000L, zone))
+                    .put("place", s.place.label).put("focus", s.focus.label).put("planned_minutes", s.minutes)
+                    .put("exercises", list),
+            )
+        }
+        return out
+    }
+
+    /** One plain line on the newest weigh-in and its change over about a month, or null with no weight. */
+    fun bodyLine(body: List<BodyDay>): String? {
+        val weights = body.filter { it.weightKg != null }.sortedBy { it.day }
+        val newest = weights.lastOrNull() ?: return null
+        val date = runCatching { LocalDate.parse(newest.day) }.getOrNull() ?: return null
+        val earlier = weights.dropLast(1).mapNotNull { b -> runCatching { LocalDate.parse(b.day) }.getOrNull()?.let { it to b } }
+            .minByOrNull { Math.abs(java.time.temporal.ChronoUnit.DAYS.between(it.first, date) - 30L) }
+            ?.takeIf { Math.abs(java.time.temporal.ChronoUnit.DAYS.between(it.first, date) - 30L) <= 10L }
+        val sb = StringBuilder("Body: weight ${BodyLogic.number(newest.weightKg!!)} kg on ${newest.day}")
+        if (earlier != null) {
+            val days = java.time.temporal.ChronoUnit.DAYS.between(earlier.first, date)
+            sb.append(" (${BodyLogic.signed(newest.weightKg - earlier.second.weightKg!!)} kg in $days days)")
+        }
+        sb.append('.')
+        body.filter { it.bodyFatPct != null }.maxByOrNull { it.day }?.let { sb.append(" Body fat ${BodyLogic.number(it.bodyFatPct!!)}% on ${it.day}.") }
+        return sb.toString()
     }
 
     private fun feelJson(input: ExportInput, cutoffKey: String): JSONArray {
@@ -234,6 +302,8 @@ object AiExportBuilder {
             .put("meals", meals)
             .put("runs", runsJson(input, cutoffKey, zone))
             .put("morning_feel", feelJson(input, cutoffKey))
+            .put("body", bodyJson(input, cutoffKey))
+            .put("strength", strengthJson(input, cutoffKey, zone))
             .put("journal", journal)
     }
 
@@ -252,7 +322,7 @@ object AiExportBuilder {
             sb.append('\n')
         }
         sb.append("## What is in the data\n\n")
-        for (key in listOf("daily", "workouts", "blood_pressure", "movement", "meals", "journal")) {
+        for (key in listOf("daily", "workouts", "blood_pressure", "movement", "meals", "body", "strength", "journal")) {
             sb.append("- `").append(key).append("`: ").append(data.getJSONArray(key).length())
                 .append(if (key == "journal") " questions\n" else " entries\n")
         }
@@ -330,6 +400,19 @@ object AiExporter {
             summary.addAll(PersonalCoachContext.mealLines(MealInsights.compare(analysis.responses), MealInsights.split(analysis.nights)))
         }
 
+        // Imported scale readings: weight sits on the imported daily rows, body fat in the metric series.
+        val body = runCatching {
+            val weights = LinkedHashMap<String, Double>()
+            val fat = LinkedHashMap<String, Double>()
+            for (source in listOf("health-connect", "apple-health")) {
+                repo.appleDaily(source, "0000-01-01", "9999-12-31").forEach { r -> r.weightKg?.let { weights.putIfAbsent(r.day, it) } }
+                repo.metricSeries(source, "body_fat", "0000-00-00", "9999-99-99").forEach { fat.putIfAbsent(it.day, it.value) }
+            }
+            (weights.keys + fat.keys).toSortedSet().map { BodyDay(it, weights[it], fat[it]) }
+        }.getOrDefault(emptyList())
+        AiExportBuilder.bodyLine(body.filter { it.day >= from.toString() })?.let { summary.add(it) }
+        val strengthStore = StrengthStore(app)
+
         AiExportBuilder.build(
             ExportInput(
                 generatedAt = LocalDateTime.now(), periodDays = period, age = profile.age, sex = profile.sex,
@@ -349,6 +432,7 @@ object AiExporter {
                             .map { "${it.day}|${it.question}" }
                     } ?: emptyList()),
                 loadDenominator = com.noop.analytics.StrainScorer.logMapDenominator(com.noop.ui.NoopPrefs.effortMethod(app), profile.sex),
+                body = body, strength = strengthStore.sessions(), exercises = strengthStore.library(),
             ),
         )
     }
