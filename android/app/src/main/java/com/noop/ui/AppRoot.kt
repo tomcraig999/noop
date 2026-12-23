@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.SportsGymnastics
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -162,6 +163,8 @@ internal enum class Destination(
     PersonalVoice("personal_voice", R.string.nav_personal_voice, Icons.Filled.Notifications),
     // Fork-only: a camera reading of pulse and breathing, with a cuff-anchored blood pressure estimate.
     PersonalFaceScan("personal_face", R.string.nav_personal_face, Icons.Filled.Face),
+    // Fork-only: body measurements read from Health Connect.
+    PersonalBody("personal_body", R.string.nav_personal_body, Icons.Filled.MonitorWeight),
     // Fork-only: strength trainer.
     PersonalStrength("personal_strength", R.string.nav_personal_strength, Icons.Filled.SportsGymnastics),
     // Fork-only: the wearer's averages beside published reference figures.
@@ -280,7 +283,7 @@ internal val drawerGroups: List<DrawerGroup> = listOf(
     ), defaultExpanded = true),
     DrawerGroup("Body", R.string.more_group_body, listOf(
         Destination.Live, Destination.Workouts, Destination.PersonalStrength, Destination.Health, Destination.VitalSigns,
-        Destination.LabBook, Destination.BloodPressure, Destination.PersonalFaceScan, Destination.Movement, Destination.Meals, Destination.HeartRateRecovery, Destination.Stress, Destination.Breathe, Destination.Intervals,
+        Destination.LabBook, Destination.BloodPressure, Destination.PersonalBody, Destination.PersonalFaceScan, Destination.Movement, Destination.Meals, Destination.HeartRateRecovery, Destination.Stress, Destination.Breathe, Destination.Intervals,
         Destination.Rhythm,
     ), defaultExpanded = true),
     DrawerGroup("Data", R.string.more_group_data, listOf(
@@ -823,6 +826,8 @@ fun AppRoot(viewModel: AppViewModel = viewModel()) {
                         onOpenFaceScan = { nav.navigateTopLevel(Destination.PersonalFaceScan.route) },
                     )
                 }
+                // Fork-only: body measurements.
+                composable(Destination.PersonalBody.route) { com.noop.personal.BodyScreen(viewModel) }
                 // Fork-only: strength trainer.
                 composable(Destination.PersonalStrength.route) { com.noop.personal.StrengthScreen(viewModel) }
                 composable(Destination.PersonalFaceScan.route) {
