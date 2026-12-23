@@ -1611,6 +1611,7 @@
     <string name="nav_personal_voice">Voice</string>
     <string name="nav_personal_face">Face scan</string>
     <string name="nav_personal_body">Body</string>
+    <string name="today_metric_body_fat">Body fat</string>
     <string name="nav_personal_strength">Strength trainer</string>
     <string name="nav_norms">How you compare</string>
     <string name="nav_hrr">Cardio fitness</string>

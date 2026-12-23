@@ -510,6 +510,8 @@ fun TodayScreen(
     // Editable Key-Metrics layout (#251), an ordered list of the enabled tiles, persisted display-only.
     // SharedPreferences isn't reactive, so it's mirrored into local state and re-read when the editor saves.
     var showMetricsEditor by remember { mutableStateOf(false) }
+    // Fork-only: the Body fat tile joins the saved layout once; removing it in the editor then sticks.
+    com.noop.personal.PersonalKeyMetrics.addBodyFatOnce(context)
     var enabledKeyMetrics by remember { mutableStateOf(KeyMetricPrefs.enabled(context)) }
     // Detailed Key-Metrics tiles (squarer + trend graph), set from the same editor, plus the chosen
     // trend window (1 week / 2 weeks / 1 month) the detailed graphs cover.
@@ -876,6 +878,15 @@ fun TodayScreen(
             viewModel.repo.appleDaily("apple-health", "0000-01-01", "9999-12-31"),
             viewModel.repo.appleDaily("health-connect", "0000-01-01", "9999-12-31"),
             healthConnectOnly = weightFromHealthConnect,
+        )
+    }
+
+    // Fork-only: the newest imported body-fat reading and its recent trend, for the Body fat tile.
+    var bodyFat by remember { mutableStateOf<com.noop.personal.BodyFatTile?>(null) }
+    LaunchedEffect(days) {
+        bodyFat = com.noop.personal.PersonalKeyMetrics.bodyFat(
+            viewModel.repo.metricSeries("health-connect", "body_fat", "0000-00-00", "9999-99-99") +
+                viewModel.repo.metricSeries("apple-health", "body_fat", "0000-00-00", "9999-99-99"),
         )
     }
 
@@ -1856,6 +1867,7 @@ fun TodayScreen(
                                     effortScale = effortScale,
                                     effortForDay = effortForDay,   // #1001: same figure as the hero ring
                                     latestWeightKg = weightKg,
+                                    bodyFat = bodyFat,   // Fork-only
                                     profileWeightKg = profileWeightKg,
                                     importedStepsForDay = importedStepsForDay,
                                     estimatedStepsForDay = stepsEstForDay,
@@ -5972,6 +5984,8 @@ private fun MetricGrid(
     // — reading `d.strain` here is what left this tile behind the hero ring on an active morning.
     effortForDay: Double? = null,
     latestWeightKg: Double? = null,
+    // Fork-only: newest imported body fat; null when no scale reading has been imported.
+    bodyFat: com.noop.personal.BodyFatTile? = null,
     profileWeightKg: Double = 75.0,
     importedStepsForDay: Int? = null,
     estimatedStepsForDay: Int? = null,
@@ -6177,6 +6191,17 @@ private fun MetricGrid(
                 spark = caloriesSpark,   // #616: imported-first trend (was missing → no trend line)
             )
         },
+        // Fork-only: body fat as the scale's app reported it. The caption carries the day it was
+        // measured, since a weigh-in is not daily and the tile must not pass an old figure off as today's.
+        KeyMetric.BODY_FAT to KeyTileData(
+            label = uiString(R.string.today_metric_body_fat),
+            value = bodyFat?.let { com.noop.personal.BodyLogic.number(it.percent) } ?: NO_DATA,
+            unit = if (bodyFat != null) "%" else "",
+            tint = Palette.metricAmber,
+            frac = null,
+            caption = bodyFat?.let { com.noop.personal.PersonalKeyMetrics.measuredOn(it.day, java.time.LocalDate.now()) },
+            spark = bodyFat?.trend ?: emptyList(),
+        ),
         KeyMetric.SKIN_TEMP to run {
             // Added 2026-08-24 (queue 11c follow-up): first Key Metrics appearance for Skin Temp — was
             // already a "Your Cards" tile (DashboardCard.SKIN_TEMP), never a Key Metrics one. Same
@@ -6220,6 +6245,7 @@ private fun MetricGrid(
         KeyMetric.STEPS -> if (stepsOpenCalibration) onOpenStepsCalibration else ({ onOpenMetric("steps_est") })
         KeyMetric.CALORIES -> ({ onOpenMetric("active_kcal") })
         KeyMetric.WEIGHT -> null
+        KeyMetric.BODY_FAT -> null   // Fork-only: its history is on the Body screen.
         // Same "skin" vital_detail key `dashboardCardMetricKey(DashboardCard.SKIN_TEMP)` already routes
         // to — confirmed a working destination there, so this tile opens the SAME screen "Your Cards"
         // already does, not a new/unverified route.
@@ -6321,6 +6347,7 @@ private fun keyMetricIcon(metric: KeyMetric): ImageVector = when (metric) {
     KeyMetric.CALORIES -> Icons.Filled.LocalFireDepartment
     // Same glyph the sibling "Your Cards" tile (DashboardCard.SKIN_TEMP) already uses.
     KeyMetric.SKIN_TEMP -> Icons.Filled.Thermostat
+    KeyMetric.BODY_FAT -> Icons.Filled.MonitorWeight   // Fork-only
 }
 
 /**

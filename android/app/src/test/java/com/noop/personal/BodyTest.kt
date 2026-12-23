@@ -96,3 +96,43 @@ class BodyTest {
         assertTrue(ok.detail.startsWith("Health Connect holds 4200 from Google Fit, 3900 from Samsung Health."))
     }
 }
+
+class PersonalKeyMetricsTest {
+    private fun row(day: String, value: Double, device: String = "health-connect") = com.noop.data.MetricSeriesRow(device, day, "body_fat", value)
+
+    @Test fun bodyFatTileJoinsAfterWeightAndOnlyOnce() {
+        val start = com.noop.ui.KeyMetric.defaultOrder
+        val added = PersonalKeyMetrics.withBodyFat(start)
+        assertEquals(start.indexOf(com.noop.ui.KeyMetric.WEIGHT) + 1, added.indexOf(com.noop.ui.KeyMetric.BODY_FAT))
+        assertEquals(start.size + 1, added.size)
+        assertEquals(added, PersonalKeyMetrics.withBodyFat(added))
+        val noWeight = listOf(com.noop.ui.KeyMetric.CHARGE, com.noop.ui.KeyMetric.HRV)
+        assertEquals(noWeight + com.noop.ui.KeyMetric.BODY_FAT, PersonalKeyMetrics.withBodyFat(noWeight))
+        // The saved layout reads back with the tile in it.
+        assertEquals(added, com.noop.ui.KeyMetricPrefs.decodeEnabled(com.noop.ui.KeyMetricPrefs.encode(added)))
+    }
+
+    @Test fun newestReadingWinsAndTheTrendIsInDateOrder() {
+        val tile = PersonalKeyMetrics.bodyFat(listOf(row("2026-12-21", 18.9), row("2026-12-23", 18.4), row("2026-12-19", 19.2), row("2026-12-20", 0.0), row("2026-12-22", 140.0)))!!
+        assertEquals(18.4, tile.percent, 0.0)
+        assertEquals("2026-12-23", tile.day)
+        assertEquals(listOf(19.2, 18.9, 18.4), tile.trend)
+        assertNull(PersonalKeyMetrics.bodyFat(emptyList()))
+    }
+
+    @Test fun captionSaysWhenItWasMeasured() {
+        val today = java.time.LocalDate.of(2026, 12, 23)
+        assertEquals("Today", PersonalKeyMetrics.measuredOn("2026-12-23", today))
+        assertEquals("Yesterday", PersonalKeyMetrics.measuredOn("2026-12-22", today))
+        assertEquals("14 Dec", PersonalKeyMetrics.measuredOn("2026-12-14", today))
+        assertNull(PersonalKeyMetrics.measuredOn("not a day", today))
+    }
+
+    @Test fun extraMeasurementsDoNotMaskAMissingWeight() {
+        val all = BodyKind.entries.toSet()
+        val boneOnly = listOf(BodyReading(BodyKind.BONE_MASS, 1L, 3.1, "a"))
+        assertEquals(BodyProblem.NOTHING_STORED, BodyLogic.diagnose(BodyAccess(true, true, all), boneOnly, 2L).problem)
+        assertEquals("1684", BodyLogic.shown(BodyKind.RESTING_ENERGY, 1684.4))
+        assertEquals("3.1", BodyLogic.shown(BodyKind.BONE_MASS, 3.1))
+    }
+}

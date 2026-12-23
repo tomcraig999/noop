@@ -22,7 +22,10 @@ import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.StepsRecord
@@ -53,7 +56,12 @@ private val BODY_TYPES: Map<BodyKind, KClass<out Record>> = mapOf(
     BodyKind.WEIGHT to WeightRecord::class,
     BodyKind.BODY_FAT to BodyFatRecord::class,
     BodyKind.LEAN_MASS to LeanBodyMassRecord::class,
+    BodyKind.BONE_MASS to BoneMassRecord::class,
+    BodyKind.BODY_WATER to BodyWaterMassRecord::class,
+    BodyKind.RESTING_ENERGY to BasalMetabolicRateRecord::class,
 )
+
+private val EXTRA_PERMISSIONS: Set<String> = BodyKind.EXTRA.mapTo(linkedSetOf()) { HealthPermission.getReadPermission(BODY_TYPES.getValue(it)) }
 
 /**
  * Body measurements straight from Health Connect, with a plain account of why none are showing when
@@ -97,7 +105,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                     NoopButton("Check again", kind = NoopButtonKind.Secondary, fullWidth = true) { state = null; reload++ }
                 }
             }
-            AccessCard(s)
+            AccessCard(s) { permissionLauncher.launch(EXTRA_PERMISSIONS) }
             s.steps?.let { check ->
                 val steps = BodyLogic.diagnoseSteps(check, now)
                 NoopCard {
@@ -159,6 +167,15 @@ private suspend fun loadBody(context: android.content.Context, viewModel: AppVie
                 BodyKind.LEAN_MASS -> readEvery(client, LeanBodyMassRecord::class, filter) {
                     readings.add(BodyReading(kind, it.time.toEpochMilli(), it.mass.inKilograms, it.metadata.dataOrigin.packageName))
                 }
+                BodyKind.BONE_MASS -> readEvery(client, BoneMassRecord::class, filter) {
+                    readings.add(BodyReading(kind, it.time.toEpochMilli(), it.mass.inKilograms, it.metadata.dataOrigin.packageName))
+                }
+                BodyKind.BODY_WATER -> readEvery(client, BodyWaterMassRecord::class, filter) {
+                    readings.add(BodyReading(kind, it.time.toEpochMilli(), it.mass.inKilograms, it.metadata.dataOrigin.packageName))
+                }
+                BodyKind.RESTING_ENERGY -> readEvery(client, BasalMetabolicRateRecord::class, filter) {
+                    readings.add(BodyReading(kind, it.time.toEpochMilli(), it.basalMetabolicRate.inKilocaloriesPerDay, it.metadata.dataOrigin.packageName))
+                }
             }
         }.onFailure { failed.add(kind) }
     }
@@ -208,7 +225,7 @@ private suspend fun <T : Record> readEvery(client: HealthConnectClient, type: KC
 }
 
 @Composable
-private fun AccessCard(s: BodyState) {
+private fun AccessCard(s: BodyState, onAllowExtras: () -> Unit) {
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("What Health Connect holds", style = NoopType.headline, color = Palette.textPrimary)
@@ -228,7 +245,15 @@ private fun AccessCard(s: BodyState) {
                 }
             }
             if (s.imported) Text("Copied into NOOP just now.", style = NoopType.caption, color = Palette.textTertiary)
-            Text("Health Connect has no field for visceral fat, muscle, bone or water, so a scale's app cannot pass those on this way.", style = NoopType.caption, color = Palette.textTertiary)
+            if (s.access.available && BodyKind.EXTRA.any { it !in s.access.granted }) {
+                NoopButton("Allow bone, water and resting energy", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onAllowExtras)
+            }
+            Text(
+                "Health Connect has no field for visceral fat or muscle, so no app can pass those on this way. " +
+                    "Bone, water and resting energy have fields, but appear only if the app with your weigh-ins writes them.",
+                style = NoopType.caption,
+                color = Palette.textTertiary,
+            )
         }
     }
 }
@@ -250,7 +275,7 @@ private fun LatestCard(readings: List<BodyReading>) {
                             Text("${BodyLogic.signed(figure.change)} ${kind.unit} in ${figure.changeDays} days", style = NoopType.caption, color = Palette.textSecondary)
                         }
                     }
-                    Text("${BodyLogic.number(figure.latest.value)} ${kind.unit}", style = NoopType.title2, color = Palette.textPrimary)
+                    Text("${BodyLogic.shown(kind, figure.latest.value)} ${kind.unit}", style = NoopType.title2, color = Palette.textPrimary)
                 }
             }
             BodyLogic.fatMassKg(readings)?.let {
@@ -272,12 +297,12 @@ private fun HistoryCard(readings: List<BodyReading>) {
             Text("Weigh-ins", style = NoopType.headline, color = Palette.textPrimary)
             Row(Modifier.fillMaxWidth()) {
                 Text("Day", style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.weight(1.4f))
-                for (kind in BodyKind.entries) Text("${kind.label} ${kind.unit}", style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.weight(1f))
+                for (kind in BodyKind.MAIN) Text("${kind.label} ${kind.unit}", style = NoopType.caption, color = Palette.textTertiary, modifier = Modifier.weight(1f))
             }
             for ((day, byKind) in days) {
                 Row(Modifier.fillMaxWidth()) {
                     Text(format.format(LocalDate.ofEpochDay(day)), style = NoopType.subhead, color = Palette.textPrimary, modifier = Modifier.weight(1.4f))
-                    for (kind in BodyKind.entries) {
+                    for (kind in BodyKind.MAIN) {
                         Text(byKind[kind]?.let { BodyLogic.number(it.value) } ?: "–", style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary, modifier = Modifier.weight(1f))
                     }
                 }

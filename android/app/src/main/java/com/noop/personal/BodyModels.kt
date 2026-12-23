@@ -8,7 +8,15 @@ import kotlin.math.abs
  */
 
 enum class BodyKind(val label: String, val unit: String) {
-    WEIGHT("Weight", "kg"), BODY_FAT("Body fat", "%"), LEAN_MASS("Lean mass", "kg")
+    WEIGHT("Weight", "kg"), BODY_FAT("Body fat", "%"), LEAN_MASS("Lean mass", "kg"),
+    BONE_MASS("Bone mass", "kg"), BODY_WATER("Body water", "kg"), RESTING_ENERGY("Resting energy", "kcal a day"),
+    ;
+
+    companion object {
+        /** The three the app's own import handles; the others are read by the Body screen alone. */
+        val MAIN = listOf(WEIGHT, BODY_FAT, LEAN_MASS)
+        val EXTRA = listOf(BONE_MASS, BODY_WATER, RESTING_ENERGY)
+    }
 }
 
 /** One measurement as read from Health Connect. [source] is the package of the app that wrote it. */
@@ -120,7 +128,7 @@ object BodyLogic {
             return BodyDiagnosis(BodyProblem.READ_FAILED, "Health Connect refused the read", "NOOP has permission to read weight, but the read failed. Check again in a moment; if it keeps failing, restart the phone.")
         }
         val weight = latest(readings, BodyKind.WEIGHT)
-        if (readings.isEmpty()) {
+        if (readings.none { it.kind in BodyKind.MAIN }) {
             return BodyDiagnosis(
                 BodyProblem.NOTHING_STORED,
                 "Health Connect holds no body measurements",
@@ -175,6 +183,10 @@ object BodyLogic {
             .sortedByDescending { it.first }
 
     fun number(value: Double): String = String.format(java.util.Locale.US, "%.1f", value)
+
+    /** A reading as shown: resting energy is a whole number of kilocalories, the rest keep one decimal. */
+    fun shown(kind: BodyKind, value: Double): String =
+        if (kind == BodyKind.RESTING_ENERGY) Math.round(value).toString() else number(value)
 
     fun signed(value: Double): String = (if (value > 0.049) "+" else if (value < -0.049) "−" else "±") + number(abs(value))
 }

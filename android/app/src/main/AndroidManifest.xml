@@ -130,6 +130,10 @@
     <uses-permission android:name="android.permission.health.READ_WEIGHT" />
     <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
     <uses-permission android:name="android.permission.health.READ_LEAN_BODY_MASS" />
+    <!-- Fork-only: further body measurements shown on the Body screen when a scale's app writes them. -->
+    <uses-permission android:name="android.permission.health.READ_BONE_MASS" />
+    <uses-permission android:name="android.permission.health.READ_BODY_WATER_MASS" />
+    <uses-permission android:name="android.permission.health.READ_BASAL_METABOLIC_RATE" />
     <uses-permission android:name="android.permission.health.READ_EXERCISE" />
     <!-- #1205: GPS route data attached to an exercise session. This permission CANNOT be granted via
          the standard Health Connect permission dialog — it is granted in Settings or via the
