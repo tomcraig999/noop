@@ -30,6 +30,22 @@ enum class BodyProblem {
 
 data class BodyDiagnosis(val problem: BodyProblem, val title: String, val detail: String)
 
+/** What was seen when today's steps were asked for. */
+data class StepsCheck(
+    /** The Activity group is switched on in Data Sources. */
+    val categoryOn: Boolean,
+    val granted: Boolean,
+    val failed: Boolean,
+    /** Steps recorded so far today, per app that wrote them. */
+    val todayBySource: Map<String, Long>,
+    /** When the newest step record of the last week ended, or null when there is none. */
+    val newestMs: Long?,
+)
+
+enum class StepsProblem { GROUP_OFF, NO_PERMISSION, READ_FAILED, NOTHING_STORED, NOTHING_TODAY, NONE }
+
+data class StepsDiagnosis(val problem: StepsProblem, val title: String, val detail: String)
+
 data class BodyFigure(val kind: BodyKind, val latest: BodyReading, val change: Double?, val changeDays: Int?)
 
 object BodyLogic {
@@ -124,6 +140,32 @@ object BodyLogic {
             )
         }
         return BodyDiagnosis(BodyProblem.NONE, "Reading from Health Connect", "Newest weight written by ${sourceName(weight.source)}.")
+    }
+
+    /**
+     * Why today's steps are or are not showing, in the same order the app itself applies: the group
+     * must be on, the permission held, the read must work, and Health Connect must hold a record.
+     */
+    fun diagnoseSteps(check: StepsCheck, nowMs: Long): StepsDiagnosis {
+        if (!check.granted) {
+            return StepsDiagnosis(StepsProblem.NO_PERMISSION, "NOOP is not allowed to read steps", "Android is not giving NOOP permission to read steps from Health Connect.")
+        }
+        if (!check.categoryOn) {
+            return StepsDiagnosis(StepsProblem.GROUP_OFF, "The Activity group is switched off", "NOOP holds the steps permission, but the Activity group is off in Data Sources, so it does not read them.")
+        }
+        if (check.failed) {
+            return StepsDiagnosis(StepsProblem.READ_FAILED, "Health Connect refused the steps read", "NOOP is allowed to read steps, but the read failed. Check again in a moment.")
+        }
+        val today = check.todayBySource.values.maxOrNull() ?: 0L
+        if (today > 0L) {
+            val by = check.todayBySource.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.value} from ${sourceName(it.key)}" }
+            return StepsDiagnosis(StepsProblem.NONE, "$today steps today", "Health Connect holds $by. Where two apps count the same walking, NOOP takes the larger, not the sum.")
+        }
+        val newest = check.newestMs
+            ?: return StepsDiagnosis(StepsProblem.NOTHING_STORED, "Health Connect holds no steps", "No app has written steps to Health Connect in the last week, so the gap is before Health Connect, in the app that counts them.")
+        val hours = ((nowMs - newest) / 3_600_000L).toInt()
+        val age = if (hours < 48) "$hours hours" else "${hours / 24} days"
+        return StepsDiagnosis(StepsProblem.NOTHING_TODAY, "No steps in Health Connect today", "The newest step record ended $age ago. The app that counts steps has not written today's yet.")
     }
 
     /** Readings grouped by local day number, newest day first, for the history list. */

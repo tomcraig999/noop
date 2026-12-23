@@ -25,6 +25,7 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -46,7 +47,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.reflect.KClass
 
-private data class BodyState(val access: BodyAccess, val readings: List<BodyReading>, val imported: Boolean)
+private data class BodyState(val access: BodyAccess, val readings: List<BodyReading>, val imported: Boolean, val steps: StepsCheck?, val grants: Set<String> = emptySet())
 
 private val BODY_TYPES: Map<BodyKind, KClass<out Record>> = mapOf(
     BodyKind.WEIGHT to WeightRecord::class,
@@ -89,8 +90,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                     Text(diagnosis.detail, style = NoopType.subhead, color = Palette.textSecondary)
                     if (diagnosis.problem == BodyProblem.NO_PERMISSION) {
                         NoopButton("Allow weight and body fat", fullWidth = true) {
-                            val categories = HealthConnectImporter.selectedCategories(context) + HealthConnectImporter.ImportCategory.BODY_COMPOSITION
-                            HealthConnectImporter.setSelectedCategories(context, categories)
+                            switchOn(context, s.grants, HealthConnectImporter.ImportCategory.BODY_COMPOSITION)
                             permissionLauncher.launch(HealthConnectImporter.permissionsFor(setOf(HealthConnectImporter.ImportCategory.BODY_COMPOSITION)))
                         }
                     }
@@ -98,6 +98,26 @@ fun BodyScreen(viewModel: AppViewModel) {
                 }
             }
             AccessCard(s)
+            s.steps?.let { check ->
+                val steps = BodyLogic.diagnoseSteps(check, now)
+                NoopCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Steps", style = NoopType.caption, color = Palette.textTertiary)
+                        Text(steps.title, style = NoopType.headline, color = if (steps.problem == StepsProblem.NONE) Palette.statusPositive else Palette.statusWarning)
+                        Text(steps.detail, style = NoopType.subhead, color = Palette.textSecondary)
+                        if (steps.problem == StepsProblem.NO_PERMISSION || steps.problem == StepsProblem.GROUP_OFF) {
+                            NoopButton("Allow steps", fullWidth = true) {
+                                switchOn(context, s.grants, HealthConnectImporter.ImportCategory.ACTIVITY)
+                                if (steps.problem == StepsProblem.NO_PERMISSION) {
+                                    permissionLauncher.launch(HealthConnectImporter.permissionsFor(setOf(HealthConnectImporter.ImportCategory.ACTIVITY)))
+                                } else {
+                                    state = null; reload++
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (s.readings.isNotEmpty()) {
                 LatestCard(s.readings)
                 HistoryCard(s.readings)
@@ -106,9 +126,18 @@ fun BodyScreen(viewModel: AppViewModel) {
     }
 }
 
+/**
+ * Switches one more group on without switching any off. A phone that has never stored a choice is first
+ * given the groups its existing permissions imply, so adding one group cannot drop another by default.
+ */
+private fun switchOn(context: android.content.Context, grants: Set<String>, category: HealthConnectImporter.ImportCategory) {
+    HealthConnectImporter.migrateSelectionFromGrants(context, grants)
+    HealthConnectImporter.setSelectedCategories(context, HealthConnectImporter.selectedCategories(context) + category)
+}
+
 private suspend fun loadBody(context: android.content.Context, viewModel: AppViewModel): BodyState {
     if (HealthConnectImporter.sdkStatus(context) != HealthConnectClient.SDK_AVAILABLE) {
-        return BodyState(BodyAccess(false, false, emptySet()), emptyList(), false)
+        return BodyState(BodyAccess(false, false, emptySet()), emptyList(), false, null)
     }
     val client = HealthConnectImporter.client(context)
     val grants = runCatching { client.permissionController.getGrantedPermissions() }.getOrDefault(emptySet())
@@ -133,12 +162,40 @@ private suspend fun loadBody(context: android.content.Context, viewModel: AppVie
             }
         }.onFailure { failed.add(kind) }
     }
-    // Health Connect has something and the group is on: run the app's own import so the weight used
-    // for calories, the Today tile and the Health page catch up with what is shown here.
-    val imported = readings.isNotEmpty() && categoryOn && runCatching {
+    // Today's steps, read the way the Today page reads them, so this screen can say what that read finds.
+    val stepsGranted = HealthPermission.getReadPermission(StepsRecord::class) in grants
+    val zone = java.time.ZoneId.systemDefault()
+    val midnight = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant()
+    val todayBySource = HashMap<String, Long>()
+    var newest: Long? = null
+    val stepsFailed = stepsGranted && runCatching {
+        readEvery(client, StepsRecord::class, TimeRangeFilter.between(now.minusSeconds(7 * 86_400L), now)) { r ->
+            val source = r.metadata.dataOrigin.packageName
+            if (source == context.packageName) return@readEvery
+            newest = maxOf(newest ?: 0L, r.endTime.toEpochMilli())
+            if (!r.startTime.isBefore(midnight)) todayBySource[source] = (todayBySource[source] ?: 0L) + r.count
+        }
+    }.isFailure
+    val steps = StepsCheck(
+        categoryOn = HealthConnectImporter.ImportCategory.ACTIVITY in HealthConnectImporter.selectedCategories(context),
+        granted = stepsGranted,
+        failed = stepsFailed,
+        todayBySource = todayBySource,
+        newestMs = newest,
+    )
+
+    // Health Connect has a weight NOOP has not stored yet: run the app's own import so the weight used
+    // for calories and the Health page catch up. Not run otherwise, since an import rewrites each day's
+    // row; today's steps are then topped up again, as the Today page would on its next refresh.
+    val newestWeightDay = BodyLogic.latest(readings, BodyKind.WEIGHT)?.let { Instant.ofEpochMilli(it.atMs).atZone(zone).toLocalDate().toString() }
+    val storedWeightDay = runCatching {
+        viewModel.repo.appleDaily(HealthConnectImporter.HC_DEVICE, "0000-01-01", "9999-12-31").filter { it.weightKg != null }.maxOfOrNull { it.day }
+    }.getOrNull()
+    val imported = newestWeightDay != null && categoryOn && (storedWeightDay == null || storedWeightDay < newestWeightDay) && runCatching {
         HealthConnectImporter.import(context, viewModel.repo, ProfileStore.from(context).heightCm)
     }.isSuccess
-    return BodyState(BodyAccess(true, categoryOn, granted, failed), readings, imported)
+    runCatching { HealthConnectImporter.refreshTodaySteps(context, viewModel.repo) }
+    return BodyState(BodyAccess(true, categoryOn, granted, failed), readings, imported, steps, grants)
 }
 
 private suspend fun <T : Record> readEvery(client: HealthConnectClient, type: KClass<T>, filter: TimeRangeFilter, onRecord: (T) -> Unit) {

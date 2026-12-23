@@ -76,4 +76,23 @@ class BodyTest {
         assertEquals("+0.4", BodyLogic.signed(0.4))
         assertEquals("±0.0", BodyLogic.signed(0.02))
     }
+
+    @Test fun stepsBlockersAreNamedInTheOrderTheAppAppliesThem() {
+        val hour = 3_600_000L
+        fun check(on: Boolean = true, granted: Boolean = true, failed: Boolean = false, today: Map<String, Long> = emptyMap(), newest: Long? = null) =
+            BodyLogic.diagnoseSteps(StepsCheck(on, granted, failed, today, newest), now)
+        assertEquals(StepsProblem.NO_PERMISSION, check(on = false, granted = false).problem)
+        assertEquals(StepsProblem.GROUP_OFF, check(on = false).problem)
+        assertEquals(StepsProblem.READ_FAILED, check(failed = true).problem)
+        assertEquals(StepsProblem.NOTHING_STORED, check().problem)
+        val stale = check(newest = now - 30 * hour)
+        assertEquals(StepsProblem.NOTHING_TODAY, stale.problem)
+        assertTrue(stale.detail.contains("30 hours ago"))
+        assertTrue(check(newest = now - 96 * hour).detail.contains("4 days ago"))
+        // Two apps counting the same walk: the larger is shown, never the sum.
+        val ok = check(today = mapOf("com.google.android.apps.fitness" to 4200L, "com.sec.android.app.shealth" to 3900L), newest = now)
+        assertEquals(StepsProblem.NONE, ok.problem)
+        assertEquals("4200 steps today", ok.title)
+        assertTrue(ok.detail.startsWith("Health Connect holds 4200 from Google Fit, 3900 from Samsung Health."))
+    }
 }
