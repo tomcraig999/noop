@@ -68,12 +68,14 @@ fun StrengthScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
     val store = remember { StrengthStore(context) }
     var library by remember { mutableStateOf<List<Exercise>?>(null) }
+    var motions by remember { mutableStateOf(emptyMap<String, Motion>()) }
     var history by remember { mutableStateOf(emptyList<DoneSession>()) }
     var open by remember { mutableStateOf<OpenSession?>(null) }
     var draft by remember { mutableStateOf<SessionPlan?>(null) }
     var finished by remember { mutableStateOf<DoneSession?>(null) }
 
     LaunchedEffect(Unit) {
+        motions = withContext(Dispatchers.IO) { store.motions() }
         val loaded = withContext(Dispatchers.IO) { Triple(store.library(), store.sessions(), store.open) }
         history = loaded.second
         open = loaded.third
@@ -91,6 +93,7 @@ fun StrengthScreen(viewModel: AppViewModel) {
                     viewModel = viewModel,
                     store = store,
                     library = lib,
+                    motions = motions,
                     history = history,
                     open = current,
                     onChange = { store.open = it; open = it },
@@ -317,6 +320,7 @@ private fun ActiveSession(
     viewModel: AppViewModel,
     store: StrengthStore,
     library: List<Exercise>,
+    motions: Map<String, Motion>,
     history: List<DoneSession>,
     open: OpenSession,
     onChange: (OpenSession) -> Unit,
@@ -416,7 +420,7 @@ private fun ActiveSession(
             }
             Text(item.exercise.name, style = NoopType.title2, color = Palette.textPrimary)
             Text("${item.target} · ${item.exercise.muscles.joinToString(", ")}", style = NoopType.subhead, color = Palette.textSecondary)
-            ExercisePhotos(item.exercise)
+            PhotoFlip(item.exercise)
             suggestion.lastLine?.let { Text(it, style = NoopType.caption, color = Palette.textSecondary) }
             suggestion.advice?.let { Text(it, style = NoopType.caption, color = Palette.accent) }
         }
@@ -469,17 +473,8 @@ private fun ActiveSession(
         }
     }
 
-    NoopCard {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("How to do it", style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
-            item.exercise.steps.forEachIndexed { i, step ->
-                Text("${i + 1}. $step", style = NoopType.caption, color = Palette.textSecondary)
-            }
-            if (item.exercise.alsoWorks.isNotEmpty()) {
-                Text("Also works: ${item.exercise.alsoWorks.joinToString(", ")}", style = NoopType.caption, color = Palette.textTertiary)
-            }
-        }
-    }
+    MusclesCard(item.exercise, motions[item.exercise.id])
+    CuesCard(item.exercise, motions[item.exercise.id])
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -543,32 +538,6 @@ private fun weightStep(exercise: Exercise): Double = when {
 }
 
 private fun clock(seconds: Int): String = String.format(Locale.US, "%d:%02d", seconds.coerceAtLeast(0) / 60, seconds.coerceAtLeast(0) % 60)
-
-@Composable
-private fun ExercisePhotos(exercise: Exercise) {
-    val context = LocalContext.current
-    val images by produceState(emptyList<ImageBitmap>(), exercise.id) {
-        value = withContext(Dispatchers.IO) {
-            exercise.photos.mapNotNull { name ->
-                runCatching { context.assets.open("strength/photos/$name").use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
-            }
-        }
-    }
-    if (images.isEmpty()) return
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        images.forEachIndexed { i, image ->
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Image(
-                    bitmap = image,
-                    contentDescription = "${exercise.name}, ${if (i == 0) "start" else "finish"} position",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1.2f).clip(RoundedCornerShape(12.dp)),
-                )
-                Text(if (i == 0) "Start" else "Finish", style = NoopType.caption.copy(textAlign = TextAlign.Center), color = Palette.textTertiary, modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-}
 
 // ── Cards on the front page ─────────────────────────────────────────────────────────────────────
 

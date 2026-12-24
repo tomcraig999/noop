@@ -1,0 +1,473 @@
+{
+ "motions": [
+  {
+   "id": "One-Arm_Kettlebell_Swings",
+   "view": "side",
+   "implement": "kettlebell",
+   "box": [
+    -10,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 0.9,
+   "backSeconds": 1.0,
+   "holdStart": 0.25,
+   "holdEnd": 0.2,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      60,
+      240
+     ],
+     "spine": -32,
+     "arm": [
+      143,
+      143
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      88,
+      216
+     ],
+     "spine": -66,
+     "arm": [
+      78,
+      78
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      104,
+      208
+     ],
+     "spine": -90,
+     "arm": [
+      4,
+      4
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.25,
+     "title": "Hike",
+     "text": "Hips back, back flat, bell swung high between your thighs."
+    },
+    {
+     "to": 0.75,
+     "title": "Snap",
+     "text": "Drive your hips forward hard. The hips throw the bell; the arm only guides it."
+    },
+    {
+     "to": 1.0,
+     "title": "Float",
+     "text": "Stand tall, glutes tight. The bell floats to chest height with a straight arm."
+    }
+   ],
+   "cues": [
+    "Bell a foot in front of you, feet shoulder width, hinge at the hips and hike it back like a rugby pass.",
+    "Snap your hips forward and stand tall. Let the bell fall, then hinge only when your arm meets your body.",
+    "It is a hinge, not a squat: knees bend a little, hips travel a long way back. Never lift the bell with your shoulder."
+   ]
+  },
+  {
+   "id": "Kettlebell_Arnold_Press",
+   "view": "front",
+   "implement": "kettlebell",
+   "box": [
+    20,
+    -40,
+    215,
+    410
+   ],
+   "outSeconds": 1.3,
+   "backSeconds": 1.8,
+   "holdStart": 0.5,
+   "holdEnd": 0.4,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      100,
+      208
+     ],
+     "spine": -90,
+     "armR": [
+      80,
+      -111
+     ],
+     "armL": [
+      97,
+      93
+     ],
+     "ankleL": [
+      78,
+      390
+     ],
+     "ankleR": [
+      122,
+      390
+     ],
+     "turn": 0.0
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      100,
+      208
+     ],
+     "spine": -90,
+     "armR": [
+      16,
+      -93
+     ],
+     "armL": [
+      97,
+      93
+     ],
+     "ankleL": [
+      78,
+      390
+     ],
+     "ankleR": [
+      122,
+      390
+     ],
+     "turn": 0.6
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      100,
+      208
+     ],
+     "spine": -90,
+     "armR": [
+      -80,
+      -94
+     ],
+     "armL": [
+      97,
+      93
+     ],
+     "ankleL": [
+      78,
+      390
+     ],
+     "ankleR": [
+      122,
+      390
+     ],
+     "turn": 1.0
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.2,
+     "title": "Rack",
+     "text": "Bell resting on your forearm at the shoulder, palm facing in."
+    },
+    {
+     "to": 0.8,
+     "title": "Elbow out",
+     "text": "Elbow swings out to the side as your palm turns to face forward."
+    },
+    {
+     "to": 1.0,
+     "title": "Lockout",
+     "text": "Arm straight beside your ear, palm forward."
+    }
+   ],
+   "cues": [
+    "Kettlebell racked at your shoulder, palm facing in, elbow tucked, feet under your hips.",
+    "Press straight up, turning your palm to face forward as the arm straightens. Reverse the turn on the way down.",
+    "Ribs down and glutes tight so your lower back does not arch. Finish with the arm beside your ear, not in front of it."
+   ]
+  },
+  {
+   "id": "Pushups",
+   "view": "side",
+   "implement": "none",
+   "box": [
+    10,
+    220,
+    390,
+    410
+   ],
+   "outSeconds": 1.6,
+   "backSeconds": 1.0,
+   "holdStart": 0.3,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      209.6,
+      321.9
+     ],
+     "spine": -21.3,
+     "hand": [
+      314,
+      398
+     ],
+     "ankle": [
+      40,
+      388
+     ],
+     "foot": 25,
+     "elbowAt": [
+      313,
+      340
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      221.7,
+      376.8
+     ],
+     "spine": -3.5,
+     "hand": [
+      314,
+      398
+     ],
+     "ankle": [
+      40,
+      388
+     ],
+     "foot": 25,
+     "elbowAt": [
+      294,
+      344
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Plank",
+     "text": "Hands under your shoulders, body one straight line from head to heels."
+    },
+    {
+     "to": 0.85,
+     "title": "Lower",
+     "text": "Elbows fold back at about 45 degrees. Chest and hips go down together."
+    },
+    {
+     "to": 1.0,
+     "title": "Bottom",
+     "text": "Chest just off the floor, then push the floor away."
+    }
+   ],
+   "cues": [
+    "Hands under your shoulders, feet together, glutes and stomach tight so your body is one straight line.",
+    "Lower your chest to just above the floor with elbows angled back, then press up until your arms are straight.",
+    "Hips must not sag or pike. If they do, stop the set or drop to your knees."
+   ]
+  },
+  {
+   "id": "Barbell_Deadlift",
+   "view": "side",
+   "implement": "barbell",
+   "box": [
+    -10,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 1.4,
+   "backSeconds": 1.8,
+   "holdStart": 0.5,
+   "holdEnd": 0.4,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      58,
+      282
+     ],
+     "spine": -27,
+     "hand": [
+      116,
+      350
+     ],
+     "elbow": [
+      0,
+      -1
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      76,
+      236
+     ],
+     "spine": -50,
+     "hand": [
+      112,
+      286
+     ],
+     "elbow": [
+      0,
+      -1
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -90,
+     "hand": [
+      110,
+      221
+     ],
+     "elbow": [
+      0,
+      -1
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Set",
+     "text": "Bar over mid-foot, shins touching it, back flat, shoulders just ahead of the bar."
+    },
+    {
+     "to": 0.6,
+     "title": "Push the floor",
+     "text": "Legs straighten first. The bar slides up your shins and your back angle holds."
+    },
+    {
+     "to": 1.0,
+     "title": "Stand",
+     "text": "Once the bar passes your knees, drive your hips through and stand tall."
+    }
+   ],
+   "cues": [
+    "Bar over the middle of your feet, grip just outside your legs, back flat, chest up, arms straight.",
+    "Push the floor away, keep the bar against your legs the whole way, and stand up straight. Lower it by the same path.",
+    "Your back must stay flat. If it rounds, or your hips shoot up before the bar moves, the weight is too heavy."
+   ],
+   "plate": 46
+  },
+  {
+   "id": "Bent_Over_Two-Dumbbell_Row",
+   "view": "side",
+   "implement": "dumbbell",
+   "box": [
+    -10,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 1.0,
+   "backSeconds": 1.6,
+   "holdStart": 0.4,
+   "holdEnd": 0.5,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      58,
+      236
+     ],
+     "spine": -27,
+     "arm": [
+      90,
+      88
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      58,
+      236
+     ],
+     "spine": -27,
+     "arm": [
+      138,
+      86
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      58,
+      236
+     ],
+     "spine": -27,
+     "arm": [
+      196,
+      82
+     ],
+     "ankle": [
+      104,
+      390
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Hang",
+     "text": "Hinged over with a flat back, arms hanging straight down."
+    },
+    {
+     "to": 0.8,
+     "title": "Pull",
+     "text": "Lead with your elbows. They travel back towards your hips, close to your sides."
+    },
+    {
+     "to": 1.0,
+     "title": "Squeeze",
+     "text": "Weights at your lower ribs, shoulder blades pinched together."
+    }
+   ],
+   "cues": [
+    "Knees soft, hinge until your chest is nearly level with the floor, back flat, weights hanging under your shoulders.",
+    "Pull your elbows back to your hips, pause with the weights at your ribs, then lower them slowly.",
+    "Your chest must not bob up to help. If it does, the weights are too heavy."
+   ]
+  }
+ ]
+}

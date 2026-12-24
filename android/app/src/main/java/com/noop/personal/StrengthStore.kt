@@ -12,6 +12,11 @@ class StrengthStore(context: Context) {
         app.assets.open("strength/exercises.json").bufferedReader().use { ExerciseLibrary.decode(it.readText()) }
     }.getOrDefault(emptyList())
 
+    /** Hand-built movements for the exercises two photos cannot explain, by exercise id. */
+    fun motions(): Map<String, Motion> = runCatching {
+        app.assets.open("strength/motions.json").bufferedReader().use { MotionLibrary.decode(it.readText()) }
+    }.getOrDefault(emptyMap())
+
     fun sessions(): List<DoneSession> = StrengthCodec.decode(prefs.getString("sessions", null))
 
     fun add(session: DoneSession) {
