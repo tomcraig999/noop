@@ -44,6 +44,12 @@ data class FigurePose(
 
 class Motion(
     val id: String,
+    /** The library exercises this movement is shown for. */
+    val exerciseIds: List<String>,
+    /** A wall the figure leans on, as an x position, or null. */
+    val wall: Double?,
+    /** True when a foot is meant to travel, as in a lunge. */
+    val steps: Boolean,
     val view: FigureView,
     val implement: Implement,
     /** The part of the drawing space the movement occupies: left, top, right, bottom. */
@@ -122,6 +128,13 @@ class Motion(
                     e to polar(e, a[1], FOREARM)
                 }
             }
+            // A second leg, for a side view where the feet are apart. Drawn first, so it sits behind.
+            val rear = q["ankle2"]
+            if (!front && rear != null) {
+                val hint = q["knee2"] ?: doubleArrayOf(1.0, 0.0)
+                val (knee2, ankle2) = twoBone(hipJoint, Point(rear[0], rear[1]), THIGH, SHIN, hint[0], hint[1])
+                legs.add(Leg(hipJoint, knee2, ankle2, polar(ankle2, q["foot2"]?.get(0) ?: 0.0, FOOT)))
+            }
             val ankleTarget = q.getValue("ankle$s")
             val (knee, ankle) = twoBone(hipJoint, Point(ankleTarget[0], ankleTarget[1]), THIGH, SHIN, if (front) sign else 1.0, 0.0)
             val toe = polar(ankle, q["foot"]?.get(0) ?: if (front) 90.0 else 0.0, if (front) 8.0 else FOOT)
@@ -188,7 +201,8 @@ object MotionLibrary {
     /** Movements by exercise id. A movement that cannot be read is left out, not guessed. */
     fun decode(raw: String): Map<String, Motion> = try {
         val array = JSONObject(raw).getJSONArray("motions")
-        (0 until array.length()).mapNotNull { runCatching { motion(array.getJSONObject(it)) }.getOrNull() }.associateBy { it.id }
+        (0 until array.length()).mapNotNull { runCatching { motion(array.getJSONObject(it)) }.getOrNull() }
+            .flatMap { m -> m.exerciseIds.map { it to m } }.toMap()
     } catch (_: Exception) {
         emptyMap()
     }
@@ -209,8 +223,12 @@ object MotionLibrary {
         val stagesJson = o.getJSONArray("stages")
         val cuesJson = o.getJSONArray("cues")
         val box = o.getJSONArray("box")
+        val ids = o.optJSONArray("ids")
         return Motion(
             id = o.getString("id"),
+            exerciseIds = if (ids == null) listOf(o.getString("id")) else (0 until ids.length()).map { ids.getString(it) },
+            wall = if (o.has("wall")) o.getDouble("wall") else null,
+            steps = o.optBoolean("steps", false),
             view = if (o.getString("view") == "front") FigureView.FRONT else FigureView.SIDE,
             implement = when (o.optString("implement")) {
                 "kettlebell" -> Implement.KETTLEBELL

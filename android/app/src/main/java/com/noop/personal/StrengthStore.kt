@@ -8,9 +8,9 @@ class StrengthStore(context: Context) {
     private val prefs = app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /** The bundled exercise library; empty if the asset cannot be read. */
-    fun library(): List<Exercise> = runCatching {
-        app.assets.open("strength/exercises.json").bufferedReader().use { ExerciseLibrary.decode(it.readText()) }
-    }.getOrDefault(emptyList())
+    fun library(): List<Exercise> = listOf("exercises.json", "extra_exercises.json").flatMap { name ->
+        runCatching { app.assets.open("strength/$name").bufferedReader().use { ExerciseLibrary.decode(it.readText()) } }.getOrDefault(emptyList())
+    }
 
     /** Hand-built movements for the exercises two photos cannot explain, by exercise id. */
     fun motions(): Map<String, Motion> = runCatching {
@@ -52,6 +52,11 @@ class StrengthStore(context: Context) {
     var restByHeartRate: Boolean
         get() = prefs.getBoolean("restByHr", true)
         set(value) = prefs.edit().putBoolean("restByHr", value).apply()
+
+    /** The exercises, sets and repetitions last laid out by hand, so the same session is one tap away. */
+    var customPicks: List<CustomPick>
+        get() = CustomSession.decode(prefs.getString("customPicks", null))
+        set(value) = prefs.edit().putString("customPicks", CustomSession.encode(value)).apply()
 
     companion object {
         const val FILE = "personal_strength"

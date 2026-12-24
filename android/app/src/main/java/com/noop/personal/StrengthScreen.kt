@@ -73,6 +73,7 @@ fun StrengthScreen(viewModel: AppViewModel) {
     var open by remember { mutableStateOf<OpenSession?>(null) }
     var draft by remember { mutableStateOf<SessionPlan?>(null) }
     var finished by remember { mutableStateOf<DoneSession?>(null) }
+    var building by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         motions = withContext(Dispatchers.IO) { store.motions() }
@@ -113,7 +114,8 @@ fun StrengthScreen(viewModel: AppViewModel) {
                     history = history,
                     store = store,
                     onChange = { draft = it },
-                    onBack = { draft = null },
+                    // A session laid out by hand goes back to the list it came from, which is still there.
+                    onBack = { building = draft?.request?.custom == true; draft = null },
                     onStart = {
                         val plan = draft!!
                         // A workout already running on the strap is left alone, and left running at the end.
@@ -127,11 +129,20 @@ fun StrengthScreen(viewModel: AppViewModel) {
                         open = started
                         draft = null
                         finished = null
+                        building = false
                     },
+                )
+                building -> OwnSessionBuilder(
+                    viewModel = viewModel,
+                    store = store,
+                    library = lib,
+                    onReview = { draft = it },
+                    onBack = { building = false },
                 )
                 else -> {
                     finished?.let { SummaryCard(it, lib, history) }
                     SetupCard(viewModel, store, history) { request -> draft = StrengthPlanner.plan(request, lib, history) }
+                    OwnSessionCard(store, lib) { building = true }
                     WeekCard(history, lib)
                     HistoryCard(history)
                     CreditsCard()
@@ -228,14 +239,19 @@ private fun PlanPreview(
     var swapping by remember { mutableStateOf<PlannedExercise?>(null) }
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("${plan.request.minutes} minutes · ${plan.request.place.label} · ${plan.request.focus.label}", style = NoopType.headline, color = Palette.textPrimary)
+            Text(
+                if (plan.request.custom) "Your own session · ${plan.request.place.label} · ${plan.request.focus.label}"
+                else "${plan.request.minutes} minutes · ${plan.request.place.label} · ${plan.request.focus.label}",
+                style = NoopType.headline,
+                color = Palette.textPrimary,
+            )
             Text(
                 "${plan.items.size} exercises, ${plan.sets} sets, about ${(plan.seconds / 60.0).roundToInt()} minutes with the warm-up and rests.",
                 style = NoopType.subhead,
                 color = Palette.textSecondary,
             )
             if (plan.items.isEmpty()) {
-                Text("Nothing fits with the equipment chosen. Go back and add some kit or time.", style = NoopType.subhead, color = Palette.statusWarning)
+                Text(if (plan.request.custom) "No exercises chosen yet. Go back and add some." else "Nothing fits with the equipment chosen. Go back and add some kit or time.", style = NoopType.subhead, color = Palette.statusWarning)
             }
             HorizontalDivider(color = Palette.hairlineStrong)
             Text("Warm-up · ${plan.warmUpSeconds / 60} min", style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
@@ -248,11 +264,12 @@ private fun PlanPreview(
                         Text("${item.target} · rest ${item.restSeconds}s · ${item.exercise.muscles.joinToString(", ")}", style = NoopType.caption, color = Palette.textSecondary)
                         Progression.suggest(item, history).lastLine?.let { Text(it, style = NoopType.caption, color = Palette.textTertiary) }
                     }
-                    NoopButton("Swap", kind = NoopButtonKind.Tertiary) { swapping = item }
+                    // In a session laid out by hand the exercises are changed on the list, one step back.
+                    if (!plan.request.custom) NoopButton("Swap", kind = NoopButtonKind.Tertiary) { swapping = item }
                 }
             }
             NoopButton("Start session", fullWidth = true, enabled = plan.items.isNotEmpty(), onClick = onStart)
-            NoopButton("Back", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onBack)
+            NoopButton(if (plan.request.custom) "Change exercises" else "Back", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onBack)
             Text(
                 "Starting also starts a Strength Training workout on the strap, so heart rate and Load are recorded.",
                 style = NoopType.caption,
@@ -389,7 +406,7 @@ private fun ActiveSession(
         mutableStateOf(earlier?.weightKg ?: suggestion.weightKg ?: defaultWeight(item.exercise))
     }
     var reps by remember(item.exercise.id, setNumber) {
-        mutableIntStateOf(earlier?.reps ?: if (item.holdSeconds > 0) item.holdSeconds else suggestion.reps?.coerceIn(1, 60) ?: (item.repsLow + 2))
+        mutableIntStateOf(earlier?.reps ?: if (item.holdSeconds > 0) item.holdSeconds else suggestion.reps?.coerceIn(1, 60) ?: if (item.repsLow == item.repsHigh) item.repsLow else item.repsLow + 2)
     }
 
     // Spoken once as each exercise comes up.

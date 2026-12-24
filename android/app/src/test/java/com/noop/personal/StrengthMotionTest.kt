@@ -12,14 +12,16 @@ class StrengthMotionTest {
         listOf("src/main/assets/strength/$name", "app/src/main/assets/strength/$name").map { File(it) }.first { it.exists() }.readText()
 
     private val motions: Map<String, Motion> by lazy { MotionLibrary.decode(asset("motions.json")) }
-    private val library: List<Exercise> by lazy { ExerciseLibrary.decode(asset("exercises.json")) }
+    private val library: List<Exercise> by lazy { ExerciseLibrary.decode(asset("exercises.json")) + ExerciseLibrary.decode(asset("extra_exercises.json")) }
+    private val byName: Map<String, Motion> by lazy { motions.values.associateBy { it.id } }
     private val steps = (0..100).map { it / 100.0 }
 
     @Test fun everyShippedMovementReadsAndBelongsToALibraryExercise() {
-        assertEquals(5, motions.size)
+        assertEquals(15, byName.size)
         val ids = library.map { it.id }.toSet()
-        for (m in motions.values) {
-            assertTrue("${m.id} is not in the library", m.id in ids)
+        assertTrue("movement for an exercise not in the library: ${motions.keys - ids}", ids.containsAll(motions.keys))
+        assertEquals(19, motions.size)
+        for (m in byName.values) {
             assertEquals("${m.id} cues", 3, m.cues.size)
             assertEquals("${m.id} last stage", 1.0, m.stages.last().to, 0.0)
             assertTrue(m.stages.zipWithNext().all { (a, b) -> a.to < b.to })
@@ -30,7 +32,7 @@ class StrengthMotionTest {
     /** The app's poses are the ones previewed while the movements were written: same numbers, to the third decimal. */
     @Test fun posesMatchThePreviewedFigures() {
         fun check(id: String, p: Double, ex: Double, ey: Double, wx: Double, wy: Double, kx: Double, ky: Double, hx: Double, hy: Double) {
-            val pose = motions.getValue(id).pose(p)
+            val pose = byName.getValue(id).pose(p)
             val arm = pose.arms.last()
             val leg = pose.legs.last()
             val got = listOf(arm.elbow.x, arm.elbow.y, arm.wrist.x, arm.wrist.y, leg.knee.x, leg.knee.y, pose.head.x, pose.head.y)
@@ -52,10 +54,40 @@ class StrengthMotionTest {
         check("Bent_Over_Two-Dumbbell_Row", 0.0, 156.011, 248.061, 157.965, 304.027, 122.231, 301.866, 185.414, 171.079)
         check("Bent_Over_Two-Dumbbell_Row", 0.37, 119.990, 236.524, 123.389, 292.420, 122.231, 301.866, 185.414, 171.079)
         check("Bent_Over_Two-Dumbbell_Row", 1.0, 96.412, 168.972, 104.206, 224.427, 122.231, 301.866, 185.414, 171.079)
+        check("squat-barbell", 0.0, 43.720, 115.502, 95.000, 93.000, 120.453, 301.517, 104.000, 68.000)
+        check("squat-barbell", 0.37, 54.667, 142.916, 110.022, 134.440, 151.519, 313.568, 125.795, 111.320)
+        check("squat-barbell", 1.0, 63.386, 193.225, 118.300, 204.200, 149.770, 312.507, 140.021, 188.861)
+        check("squat-goblet", 0.0, 73.355, 154.897, 124.000, 131.000, 120.453, 301.517, 104.000, 68.000)
+        check("squat-goblet", 0.37, 63.698, 188.567, 117.414, 172.736, 151.519, 313.568, 106.853, 107.233)
+        check("squat-goblet", 1.0, 46.141, 243.118, 101.700, 236.100, 149.770, 312.507, 102.189, 169.999)
+        check("squat-dumbbell", 0.0, 101.836, 162.962, 101.836, 218.962, 120.453, 301.517, 104.000, 68.000)
+        check("squat-dumbbell", 0.37, 108.589, 203.468, 108.589, 259.468, 151.519, 313.568, 118.106, 109.336)
+        check("squat-dumbbell", 1.0, 107.478, 270.838, 107.478, 326.838, 149.770, 312.507, 125.134, 179.738)
+        check("squat-bodyweight", 0.0, 104.000, 163.000, 105.954, 218.966, 120.453, 301.517, 104.000, 68.000)
+        check("squat-bodyweight", 0.37, 143.036, 195.807, 173.601, 242.730, 151.519, 313.568, 120.263, 109.846)
+        check("squat-bodyweight", 1.0, 174.058, 221.503, 229.922, 225.410, 149.770, 312.507, 129.500, 182.158)
+        check("lunge-dumbbell", 0.0, 105.675, 163.029, 105.675, 219.029, 120.453, 301.517, 108.991, 68.087)
+        check("lunge-dumbbell", 0.37, 129.221, 167.620, 129.221, 223.620, 168.583, 297.931, 132.536, 72.678)
+        check("lunge-dumbbell", 1.0, 137.675, 244.029, 137.675, 300.029, 225.447, 313.523, 140.991, 149.087)
+        check("lunge-barbell", 0.0, 47.133, 113.666, 99.100, 92.800, 120.453, 301.517, 108.991, 68.087)
+        check("lunge-barbell", 0.37, 70.678, 118.257, 122.645, 97.391, 168.583, 297.931, 132.536, 72.678)
+        check("lunge-barbell", 1.0, 79.133, 194.666, 131.100, 173.800, 225.447, 313.523, 140.991, 149.087)
+        check("lunge-bodyweight", 0.0, 105.675, 163.029, 105.675, 219.029, 120.453, 301.517, 108.991, 68.087)
+        check("lunge-bodyweight", 0.37, 129.221, 167.620, 129.221, 223.620, 168.583, 297.931, 132.536, 72.678)
+        check("lunge-bodyweight", 1.0, 137.675, 244.029, 137.675, 300.029, 225.447, 313.523, 140.991, 149.087)
+        check("lunge-rear", 0.0, 105.675, 163.029, 105.675, 219.029, 120.453, 301.517, 108.991, 68.087)
+        check("lunge-rear", 0.37, 98.221, 171.211, 98.221, 227.211, 131.471, 304.295, 101.536, 76.269)
+        check("lunge-rear", 1.0, 93.675, 244.029, 93.675, 300.029, 174.088, 333.540, 96.991, 149.087)
+        check("split-squat", 0.0, 129.675, 174.029, 129.675, 230.029, 176.597, 300.117, 132.991, 79.087)
+        check("split-squat", 0.37, 129.675, 200.669, 129.675, 256.669, 200.897, 304.765, 132.991, 105.727)
+        check("split-squat", 1.0, 129.675, 246.029, 129.675, 302.029, 218.081, 312.692, 132.991, 151.087)
+        check("wall-squat", 0.0, 55.836, 189.962, 55.836, 245.962, 121.402, 304.664, 58.000, 95.000)
+        check("wall-squat", 0.37, 55.836, 212.902, 55.836, 268.902, 141.088, 300.442, 58.000, 117.940)
+        check("wall-squat", 1.0, 55.836, 251.962, 55.836, 307.962, 150.000, 300.000, 58.000, 157.000)
     }
 
     @Test fun bonesKeepTheirLengthThroughEveryMovement() {
-        for (m in motions.values) for (p in steps) {
+        for (m in byName.values) for (p in steps) {
             val pose = m.pose(p)
             for (leg in pose.legs) {
                 assertEquals("${m.id} thigh at $p", Motion.THIGH, Motion.distance(leg.hip, leg.knee), 0.01)
@@ -70,12 +102,13 @@ class StrengthMotionTest {
     }
 
     @Test fun feetStayPlantedAndNothingGoesThroughTheFloor() {
-        for (m in motions.values) {
+        for (m in byName.values) {
             val start = m.pose(0.0)
             for (p in steps) {
                 val pose = m.pose(p)
                 pose.legs.forEachIndexed { i, leg ->
-                    assertTrue("${m.id} foot slid at $p", Motion.distance(leg.ankle, start.legs[i].ankle) < 1.5)
+                    // A lunge steps, so its feet are meant to travel; every other movement keeps them planted.
+                    if (!m.steps) assertTrue("${m.id} foot slid at $p", Motion.distance(leg.ankle, start.legs[i].ankle) < 1.5)
                     assertTrue("${m.id} toe under the floor at $p", leg.toe.y <= Motion.FLOOR_Y + 0.5)
                     assertTrue("${m.id} knee under the floor at $p", leg.knee.y <= Motion.FLOOR_Y)
                 }
@@ -86,7 +119,7 @@ class StrengthMotionTest {
     }
 
     @Test fun movementIsSmoothAndReturnsToWhereItBegan() {
-        for (m in motions.values) {
+        for (m in byName.values) {
             // No joint leaps between one hundredth of the repetition and the next.
             for ((a, b) in steps.zipWithNext()) {
                 val pa = m.pose(a)
@@ -114,17 +147,17 @@ class StrengthMotionTest {
     }
 
     @Test fun handTravelsWhereTheExerciseSaysItShould() {
-        val swing = motions.getValue("One-Arm_Kettlebell_Swings")
+        val swing = byName.getValue("One-Arm_Kettlebell_Swings")
         assertTrue("bell starts behind the hips", swing.pose(0.0).arms[0].wrist.x < swing.pose(0.0).hip.x)
         assertTrue("bell finishes in front at chest height", swing.pose(1.0).arms[0].wrist.let { it.x > 200 && it.y in 90.0..125.0 })
-        val press = motions.getValue("Kettlebell_Arnold_Press")
+        val press = byName.getValue("Kettlebell_Arnold_Press")
         assertTrue("press finishes above the head", press.pose(1.0).arms[1].wrist.y < press.pose(1.0).head.y - Motion.HEAD_RADIUS)
         assertEquals(0.0, press.pose(0.0).turn, 0.0)
         assertEquals(1.0, press.pose(1.0).turn, 0.0)
-        val lift = motions.getValue("Barbell_Deadlift")
+        val lift = byName.getValue("Barbell_Deadlift")
         val xs = (0..20).map { lift.pose(it / 20.0).arms[0].wrist.x }
         assertTrue("bar path is close to vertical: ${xs.max() - xs.min()}", xs.max() - xs.min() < 12.0)
-        val pushUp = motions.getValue("Pushups")
+        val pushUp = byName.getValue("Pushups")
         assertTrue("hands stay on the floor", (0..20).all { Motion.distance(pushUp.pose(it / 20.0).arms[0].wrist, Point(314.0, 398.0)) < 0.01 })
         assertTrue("chest lowers", pushUp.pose(1.0).neck.y - pushUp.pose(0.0).neck.y > 70)
         assertTrue(swing.trail().size > 30)
@@ -172,7 +205,7 @@ class StrengthMotionTest {
             val cues = CueWriter.cues(e, motions[e.id])
             assertNotNull(e.name, cues)
             assertTrue(e.name, cues!!.setUp.length > 8)
-            if (motions[e.id] == null) {
+            if (motions[e.id] == null && e.steps.isNotEmpty()) {
                 assertTrue("${e.name} set-up not from its steps", e.steps[0].contains(cues.setUp.trimEnd('.')))
                 cues.watch?.let { w -> assertTrue("${e.name} watch not from its steps", e.steps.any { it.contains(w.trimEnd('.')) }) }
             }

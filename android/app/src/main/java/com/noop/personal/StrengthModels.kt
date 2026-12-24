@@ -86,7 +86,7 @@ data class Exercise(
     val bodyweight: Boolean get() = needs.all { it == Kit.NONE || it == Kit.PULLUP_BAR || it == Kit.BENCH || it == Kit.DIP_BARS }
 
     /** Held for time, not counted in repetitions. */
-    val timed: Boolean get() = name == "Plank" || name == "Side Bridge"
+    val timed: Boolean get() = name == "Plank" || name == "Side Bridge" || name == "Wall Squat"
 
     fun availableWith(kit: Set<Kit>): Boolean = needs.all { it == Kit.NONE || it in kit }
 }
@@ -150,6 +150,8 @@ data class PlanRequest(
     /** Lower-body work is kept light so the legs are fresh for a run the next day. */
     val easyOnLegs: Boolean = false,
     val excluded: Set<String> = emptySet(),
+    /** True when the user chose the exercises, sets and repetitions themselves. */
+    val custom: Boolean = false,
 )
 
 data class PlannedExercise(
@@ -164,9 +166,12 @@ data class PlannedExercise(
     val target: String
         get() = when {
             holdSeconds > 0 -> "$sets × ${holdSeconds}s hold"
-            exercise.oneSided -> "$sets × $repsLow–$repsHigh each side"
-            else -> "$sets × $repsLow–$repsHigh"
+            exercise.oneSided -> "$sets × $reps each side"
+            else -> "$sets × $reps"
         }
+
+    /** The repetitions asked for: a range, or one figure when the user set it themselves. */
+    val reps: String get() = if (repsLow == repsHigh) "$repsLow" else "$repsLow–$repsHigh"
 }
 
 data class SessionPlan(
@@ -569,7 +574,7 @@ object OpenSessionCodec {
         val kit = JSONArray()
         open.request.kit.forEach { kit.put(it.name) }
         return JSONObject().put("done", done).put("items", items).put("kit", kit).put("effort", open.request.effort.name)
-            .put("legs", open.request.easyOnLegs).put("owns", open.ownsWorkout).toString()
+            .put("legs", open.request.easyOnLegs).put("custom", open.request.custom).put("owns", open.ownsWorkout).toString()
     }
 
     fun decode(raw: String?): OpenSession? = try {
@@ -585,7 +590,7 @@ object OpenSessionCodec {
             }
             OpenSession(
                 startMs = done.startMs,
-                request = PlanRequest(done.place, done.minutes, done.focus, kit, Effort.valueOf(o.getString("effort")), o.optBoolean("legs", false)),
+                request = PlanRequest(done.place, done.minutes, done.focus, kit, Effort.valueOf(o.getString("effort")), o.optBoolean("legs", false), custom = o.optBoolean("custom", false)),
                 items = items,
                 done = done.sets,
                 ownsWorkout = o.optBoolean("owns", false),
@@ -612,11 +617,14 @@ object StrengthSpeech {
     fun exercise(item: PlannedExercise, number: Int, of: Int): String {
         val target = when {
             item.holdSeconds > 0 -> "${item.sets} holds of ${item.holdSeconds} seconds"
-            item.exercise.oneSided -> "${item.sets} sets of ${item.repsLow} to ${item.repsHigh}, each side"
-            else -> "${item.sets} sets of ${item.repsLow} to ${item.repsHigh}"
+            item.exercise.oneSided -> "${item.sets} sets of ${spokenReps(item)}, each side"
+            else -> "${item.sets} sets of ${spokenReps(item)}"
         }
         return "Exercise $number of $of. ${item.exercise.name}. $target."
     }
+
+    private fun spokenReps(item: PlannedExercise): String =
+        if (item.repsLow == item.repsHigh) "${item.repsLow}" else "${item.repsLow} to ${item.repsHigh}"
 
     fun rest(seconds: Int): String = "Rest. $seconds seconds."
 

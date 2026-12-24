@@ -85,6 +85,9 @@
     "Bell a foot in front of you, feet shoulder width, hinge at the hips and hike it back like a rugby pass.",
     "Snap your hips forward and stand tall. Let the bell fall, then hinge only when your arm meets your body.",
     "It is a hinge, not a squat: knees bend a little, hips travel a long way back. Never lift the bell with your shoulder."
+   ],
+   "ids": [
+    "One-Arm_Kettlebell_Swings"
    ]
   },
   {
@@ -199,6 +202,9 @@
     "Kettlebell racked at your shoulder, palm facing in, elbow tucked, feet under your hips.",
     "Press straight up, turning your palm to face forward as the arm straightens. Reverse the turn on the way down.",
     "Ribs down and glutes tight so your lower back does not arch. Finish with the arm beside your ear, not in front of it."
+   ],
+   "ids": [
+    "Kettlebell_Arnold_Press"
    ]
   },
   {
@@ -280,6 +286,9 @@
     "Hands under your shoulders, feet together, glutes and stomach tight so your body is one straight line.",
     "Lower your chest to just above the floor with elbows angled back, then press up until your arms are straight.",
     "Hips must not sag or pike. If they do, stop the set or drop to your knees."
+   ],
+   "ids": [
+    "Pushups"
    ]
   },
   {
@@ -380,7 +389,10 @@
     "Push the floor away, keep the bar against your legs the whole way, and stand up straight. Lower it by the same path.",
     "Your back must stay flat. If it rounds, or your hips shoot up before the bar moves, the weight is too heavy."
    ],
-   "plate": 46
+   "plate": 46,
+   "ids": [
+    "Barbell_Deadlift"
+   ]
   },
   {
    "id": "Bent_Over_Two-Dumbbell_Row",
@@ -467,6 +479,1154 @@
     "Knees soft, hinge until your chest is nearly level with the floor, back flat, weights hanging under your shoulders.",
     "Pull your elbows back to your hips, pause with the weights at your ribs, then lower them slowly.",
     "Your chest must not bob up to help. If it does, the weights are too heavy."
+   ],
+   "ids": [
+    "Bent_Over_Two-Dumbbell_Row"
+   ]
+  },
+  {
+   "id": "squat-barbell",
+   "ids": [
+    "Barbell_Squat",
+    "Barbell_Full_Squat",
+    "Narrow_Stance_Squats",
+    "Wide_Stance_Barbell_Squat"
+   ],
+   "view": "side",
+   "implement": "barbell",
+   "box": [
+    -20,
+    40,
+    240,
+    410
+   ],
+   "outSeconds": 1.6,
+   "backSeconds": 1.2,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -90,
+     "ankle": [
+      104,
+      390
+     ],
+     "hand": [
+      95.0,
+      93.0
+     ],
+     "elbow": [
+      -0.3,
+      1
+     ]
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      80,
+      262
+     ],
+     "spine": -68.3,
+     "ankle": [
+      104,
+      390
+     ],
+     "hand": [
+      115.3,
+      149.0
+     ],
+     "elbow": [
+      -0.3,
+      1
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      58,
+      306
+     ],
+     "spine": -55,
+     "ankle": [
+      104,
+      390
+     ],
+     "hand": [
+      118.3,
+      204.2
+     ],
+     "elbow": [
+      -0.3,
+      1
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Brace",
+     "text": "Stand tall, feet about shoulder width, big breath, trunk tight."
+    },
+    {
+     "to": 0.85,
+     "title": "Sit",
+     "text": "Hips go back and down together with the knees. Chest stays up, heels stay flat."
+    },
+    {
+     "to": 1.0,
+     "title": "Depth",
+     "text": "Thighs level with the floor, knees over your toes, then drive up through the whole foot."
+    }
+   ],
+   "cues": [
+    "Bar resting across your upper back, not your neck. Hands just outside your shoulders, elbows under the bar, feet about shoulder width.",
+    "Break at the hips and knees together and sit down between your heels until your thighs are level, then stand up hard.",
+    "Knees follow your toes and never cave inward. Heels stay down. If your lower back rounds at the bottom, stop just above that depth."
+   ],
+   "plate": 22
+  },
+  {
+   "id": "squat-goblet",
+   "ids": [
+    "Goblet_Squat"
+   ],
+   "view": "side",
+   "implement": "kettlebell",
+   "box": [
+    -20,
+    40,
+    240,
+    410
+   ],
+   "outSeconds": 1.6,
+   "backSeconds": 1.2,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -90,
+     "ankle": [
+      104,
+      390
+     ],
+     "hand": [
+      124.0,
+      131.0
+     ],
+     "elbow": [
+      0.2,
+      1
+     ]
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      80,
+      262
+     ],
+     "spine": -78.8,
+     "ankle": [
+      104,
+      390
+     ],
+     "hand": [
+      115.1,
+      187.4
+     ],
+     "elbow": [
+      0.2,
+      1
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      58,
+      306
+     ],
+     "spine": -72,
+     "ankle": [
+      104,
+      390
+     ],
+     "hand": [
+      101.7,
+      236.1
+     ],
+     "elbow": [
+      0.2,
+      1
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Brace",
+     "text": "Stand tall, feet about shoulder width, big breath, trunk tight."
+    },
+    {
+     "to": 0.85,
+     "title": "Sit",
+     "text": "Hips go back and down together with the knees. Chest stays up, heels stay flat."
+    },
+    {
+     "to": 1.0,
+     "title": "Depth",
+     "text": "Thighs level with the floor, knees over your toes, then drive up through the whole foot."
+    }
+   ],
+   "cues": [
+    "Hold the weight against your chest with both hands, elbows pointing down, feet a little wider than your shoulders.",
+    "Sit straight down between your hips with your chest tall until your thighs are level, then drive up through the whole foot.",
+    "Heels stay flat and knees follow your toes. If the weight drifts away from your chest, your back will round."
+   ]
+  },
+  {
+   "id": "squat-dumbbell",
+   "ids": [
+    "Dumbbell_Squat"
+   ],
+   "view": "side",
+   "implement": "dumbbell",
+   "box": [
+    -20,
+    40,
+    240,
+    410
+   ],
+   "outSeconds": 1.6,
+   "backSeconds": 1.2,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -90,
+     "ankle": [
+      104,
+      390
+     ],
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      80,
+      262
+     ],
+     "spine": -72.6,
+     "ankle": [
+      104,
+      390
+     ],
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      58,
+      306
+     ],
+     "spine": -62,
+     "ankle": [
+      104,
+      390
+     ],
+     "arm": [
+      92,
+      90
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Brace",
+     "text": "Stand tall, feet about shoulder width, big breath, trunk tight."
+    },
+    {
+     "to": 0.85,
+     "title": "Sit",
+     "text": "Hips go back and down together with the knees. Chest stays up, heels stay flat."
+    },
+    {
+     "to": 1.0,
+     "title": "Depth",
+     "text": "Thighs level with the floor, knees over your toes, then drive up through the whole foot."
+    }
+   ],
+   "cues": [
+    "A dumbbell in each hand at your sides, palms facing in, feet about shoulder width.",
+    "Sit your hips back and down until your thighs are level, keeping the weights beside your legs, then stand up.",
+    "Knees follow your toes and never cave inward. Heels stay down. If your lower back rounds at the bottom, stop just above that depth."
+   ]
+  },
+  {
+   "id": "squat-bodyweight",
+   "ids": [
+    "Bodyweight_Squat"
+   ],
+   "view": "side",
+   "implement": "none",
+   "box": [
+    -20,
+    40,
+    240,
+    410
+   ],
+   "outSeconds": 1.6,
+   "backSeconds": 1.2,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -90,
+     "ankle": [
+      104,
+      390
+     ],
+     "arm": [
+      90.0,
+      88.0
+     ]
+    },
+    {
+     "t": 0.5,
+     "hip": [
+      80,
+      262
+     ],
+     "spine": -71.4,
+     "ankle": [
+      104,
+      390
+     ],
+     "arm": [
+      50.0,
+      46.0
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      58,
+      306
+     ],
+     "spine": -60,
+     "ankle": [
+      104,
+      390
+     ],
+     "arm": [
+      10.0,
+      4.0
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Brace",
+     "text": "Stand tall, feet about shoulder width, big breath, trunk tight."
+    },
+    {
+     "to": 0.85,
+     "title": "Sit",
+     "text": "Hips go back and down together with the knees. Chest stays up, heels stay flat."
+    },
+    {
+     "to": 1.0,
+     "title": "Depth",
+     "text": "Thighs level with the floor, knees over your toes, then drive up through the whole foot."
+    }
+   ],
+   "cues": [
+    "Feet about shoulder width, toes turned out a little, arms loose.",
+    "Sit back and down as your arms reach forward for balance, until your thighs are level, then stand up.",
+    "Knees follow your toes and never cave inward. Heels stay down. If your lower back rounds at the bottom, stop just above that depth."
+   ]
+  },
+  {
+   "id": "lunge-dumbbell",
+   "ids": [
+    "Dumbbell_Lunges"
+   ],
+   "view": "side",
+   "implement": "dumbbell",
+   "box": [
+    -20,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 1.8,
+   "backSeconds": 1.4,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -88,
+     "ankle": [
+      104,
+      390
+     ],
+     "ankle2": [
+      104,
+      390
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 0,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 0.18,
+     "hip": [
+      112,
+      213
+     ],
+     "spine": -88,
+     "ankle": [
+      142,
+      374
+     ],
+     "ankle2": [
+      102,
+      388
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 15,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 0.4,
+     "hip": [
+      130,
+      216
+     ],
+     "spine": -88,
+     "ankle": [
+      178,
+      390
+     ],
+     "ankle2": [
+      98,
+      382
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 40,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      136,
+      292
+     ],
+     "spine": -88,
+     "ankle": [
+      178,
+      390
+     ],
+     "ankle2": [
+      90,
+      372
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 62,
+     "arm": [
+      92,
+      90
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.4,
+     "title": "Step",
+     "text": "A long step forward, landing heel first."
+    },
+    {
+     "to": 0.9,
+     "title": "Lower",
+     "text": "Drop straight down. Both knees bend to about a right angle."
+    },
+    {
+     "to": 1.0,
+     "title": "Bottom",
+     "text": "Back knee just off the floor, then push off the front heel to stand."
+    }
+   ],
+   "cues": [
+    "Stand tall with a dumbbell in each hand at your sides.",
+    "Step forward, lower until both knees are at right angles, then push back to standing. Swap legs.",
+    "Front knee stays over the foot and does not cave inward. Keep your trunk upright; leaning forward shifts the work to your back."
+   ],
+   "steps": true
+  },
+  {
+   "id": "lunge-barbell",
+   "ids": [
+    "Barbell_Lunge",
+    "Barbell_Walking_Lunge"
+   ],
+   "view": "side",
+   "implement": "barbell",
+   "box": [
+    -20,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 1.8,
+   "backSeconds": 1.4,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -88,
+     "ankle": [
+      104,
+      390
+     ],
+     "ankle2": [
+      104,
+      390
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 0,
+     "hand": [
+      99.1,
+      92.8
+     ],
+     "elbow": [
+      -0.3,
+      1
+     ]
+    },
+    {
+     "t": 0.18,
+     "hip": [
+      112,
+      213
+     ],
+     "spine": -88,
+     "ankle": [
+      142,
+      374
+     ],
+     "ankle2": [
+      102,
+      388
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 15,
+     "hand": [
+      107.1,
+      94.8
+     ],
+     "elbow": [
+      -0.3,
+      1
+     ]
+    },
+    {
+     "t": 0.4,
+     "hip": [
+      130,
+      216
+     ],
+     "spine": -88,
+     "ankle": [
+      178,
+      390
+     ],
+     "ankle2": [
+      98,
+      382
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 40,
+     "hand": [
+      125.1,
+      97.8
+     ],
+     "elbow": [
+      -0.3,
+      1
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      136,
+      292
+     ],
+     "spine": -88,
+     "ankle": [
+      178,
+      390
+     ],
+     "ankle2": [
+      90,
+      372
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 62,
+     "hand": [
+      131.1,
+      173.8
+     ],
+     "elbow": [
+      -0.3,
+      1
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.4,
+     "title": "Step",
+     "text": "A long step forward, landing heel first."
+    },
+    {
+     "to": 0.9,
+     "title": "Lower",
+     "text": "Drop straight down. Both knees bend to about a right angle."
+    },
+    {
+     "to": 1.0,
+     "title": "Bottom",
+     "text": "Back knee just off the floor, then push off the front heel to stand."
+    }
+   ],
+   "cues": [
+    "Bar across your upper back, feet hip width, trunk tight.",
+    "Step forward, lower until both knees are at right angles, then push back up. Swap legs.",
+    "Front knee stays over the foot and does not cave inward. Keep your trunk upright; leaning forward shifts the work to your back."
+   ],
+   "steps": true,
+   "plate": 22
+  },
+  {
+   "id": "lunge-bodyweight",
+   "ids": [
+    "Bodyweight_Walking_Lunge"
+   ],
+   "view": "side",
+   "implement": "none",
+   "box": [
+    -20,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 1.8,
+   "backSeconds": 1.4,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -88,
+     "ankle": [
+      104,
+      390
+     ],
+     "ankle2": [
+      104,
+      390
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 0,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 0.18,
+     "hip": [
+      112,
+      213
+     ],
+     "spine": -88,
+     "ankle": [
+      142,
+      374
+     ],
+     "ankle2": [
+      102,
+      388
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 15,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 0.4,
+     "hip": [
+      130,
+      216
+     ],
+     "spine": -88,
+     "ankle": [
+      178,
+      390
+     ],
+     "ankle2": [
+      98,
+      382
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 40,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      136,
+      292
+     ],
+     "spine": -88,
+     "ankle": [
+      178,
+      390
+     ],
+     "ankle2": [
+      90,
+      372
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 62,
+     "arm": [
+      92,
+      90
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.4,
+     "title": "Step",
+     "text": "A long step forward, landing heel first."
+    },
+    {
+     "to": 0.9,
+     "title": "Lower",
+     "text": "Drop straight down. Both knees bend to about a right angle."
+    },
+    {
+     "to": 1.0,
+     "title": "Bottom",
+     "text": "Back knee just off the floor, then push off the front heel to stand."
+    }
+   ],
+   "cues": [
+    "Stand tall, feet hip width, hands at your sides or on your hips.",
+    "Step forward, lower until both knees are at right angles, then bring the back foot through into the next step.",
+    "Front knee stays over the foot and does not cave inward. Keep your trunk upright; leaning forward shifts the work to your back."
+   ],
+   "steps": true
+  },
+  {
+   "id": "lunge-rear",
+   "ids": [
+    "Dumbbell_Rear_Lunge"
+   ],
+   "view": "side",
+   "implement": "dumbbell",
+   "box": [
+    -20,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 1.8,
+   "backSeconds": 1.4,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      104,
+      211
+     ],
+     "spine": -88,
+     "ankle": [
+      104,
+      390
+     ],
+     "ankle2": [
+      104,
+      390
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 0,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 0.18,
+     "hip": [
+      100,
+      214
+     ],
+     "spine": -88,
+     "ankle": [
+      104,
+      390
+     ],
+     "ankle2": [
+      70,
+      376
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 40,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 0.4,
+     "hip": [
+      96,
+      220
+     ],
+     "spine": -88,
+     "ankle": [
+      104,
+      390
+     ],
+     "ankle2": [
+      32,
+      378
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 55,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      92,
+      292
+     ],
+     "spine": -88,
+     "ankle": [
+      104,
+      390
+     ],
+     "ankle2": [
+      32,
+      372
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 62,
+     "arm": [
+      92,
+      90
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.4,
+     "title": "Step back",
+     "text": "A long step straight back, landing on the ball of the foot."
+    },
+    {
+     "to": 0.9,
+     "title": "Lower",
+     "text": "Drop straight down. Front shin stays upright."
+    },
+    {
+     "to": 1.0,
+     "title": "Bottom",
+     "text": "Back knee just off the floor, then pull yourself up with the front leg."
+    }
+   ],
+   "cues": [
+    "Stand tall with a dumbbell in each hand at your sides.",
+    "Step back, lower until both knees are at right angles, then return to standing. Swap legs.",
+    "Front knee stays over the foot and does not cave inward. Keep your trunk upright; leaning forward shifts the work to your back."
+   ],
+   "steps": true
+  },
+  {
+   "id": "split-squat",
+   "ids": [
+    "Split_Squat_with_Dumbbells"
+   ],
+   "view": "side",
+   "implement": "dumbbell",
+   "box": [
+    -20,
+    40,
+    250,
+    410
+   ],
+   "outSeconds": 1.8,
+   "backSeconds": 1.4,
+   "holdStart": 0.4,
+   "holdEnd": 0.3,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      128,
+      222
+     ],
+     "spine": -88,
+     "ankle": [
+      172,
+      390
+     ],
+     "ankle2": [
+      84,
+      374
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 55,
+     "arm": [
+      92,
+      90
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      128,
+      294
+     ],
+     "spine": -88,
+     "ankle": [
+      172,
+      390
+     ],
+     "ankle2": [
+      84,
+      374
+     ],
+     "knee2": [
+      0.35,
+      1
+     ],
+     "foot2": 62,
+     "arm": [
+      92,
+      90
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.15,
+     "title": "Split stance",
+     "text": "One foot well in front of the other, back heel lifted."
+    },
+    {
+     "to": 0.9,
+     "title": "Lower",
+     "text": "Drop straight down between your feet."
+    },
+    {
+     "to": 1.0,
+     "title": "Bottom",
+     "text": "Back knee just off the floor, then drive up through the front heel."
+    }
+   ],
+   "cues": [
+    "A dumbbell in each hand, one foot a long step in front of the other, back heel lifted.",
+    "Lower straight down until the back knee is just off the floor, then stand. Finish the set, then swap legs.",
+    "Front knee stays over the foot and does not cave inward. Keep your trunk upright; leaning forward shifts the work to your back."
+   ]
+  },
+  {
+   "id": "wall-squat",
+   "ids": [
+    "Wall_Squat"
+   ],
+   "view": "side",
+   "implement": "none",
+   "box": [
+    10,
+    60,
+    230,
+    410
+   ],
+   "wall": 36,
+   "outSeconds": 1.6,
+   "backSeconds": 1.4,
+   "holdStart": 0.5,
+   "holdEnd": 3.0,
+   "keys": [
+    {
+     "t": 0.0,
+     "hip": [
+      58,
+      238
+     ],
+     "spine": -90,
+     "arm": [
+      92,
+      90
+     ],
+     "ankle": [
+      150,
+      390
+     ]
+    },
+    {
+     "t": 1.0,
+     "hip": [
+      58,
+      300
+     ],
+     "spine": -90,
+     "arm": [
+      92,
+      90
+     ],
+     "ankle": [
+      150,
+      390
+     ]
+    }
+   ],
+   "stages": [
+    {
+     "to": 0.1,
+     "title": "Lean",
+     "text": "Back flat against the wall, feet about two foot-lengths out from it."
+    },
+    {
+     "to": 0.95,
+     "title": "Slide",
+     "text": "Slide down the wall until your thighs are level with the floor."
+    },
+    {
+     "to": 1.0,
+     "title": "Hold",
+     "text": "Knees over ankles at a right angle. Hold, breathing steadily."
+    }
+   ],
+   "cues": [
+    "Back and head flat against a wall, feet hip width and about two foot-lengths out from it.",
+    "Slide down until your thighs are level with the floor and your knees are over your ankles. Hold for the time set.",
+    "Keep your hands off your thighs and your lower back against the wall. Stop when your form goes, not when the clock says."
    ]
   }
  ]

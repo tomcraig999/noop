@@ -1,0 +1,9 @@
+{"exercises":[
+ {"id":"Wall_Squat","name":"Wall Squat","slot":"SQUAT","needs":["NONE"],"rank":9,"level":"beginner","compound":true,"oneSided":false,
+  "muscles":["Quads"],"alsoWorks":["Glutes","Calves"],
+  "steps":["Stand with your back and head flat against a wall, feet hip width and about two foot-lengths out from it.",
+           "Slide down the wall until your thighs are level with the floor and your knees are over your ankles.",
+           "Hold that position for the time set, breathing steadily, with your hands off your thighs.",
+           "Push through your heels to slide back up. Caution: Stop if you feel pain in the front of your knees."],
+  "photos":[]}
+]}

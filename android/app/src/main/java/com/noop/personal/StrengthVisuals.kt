@@ -329,6 +329,7 @@ private fun DrawScope.figure(motion: Motion, pose: FigurePose, trail: List<Point
     val front = motion.view == FigureView.FRONT
 
     drawLine(colours.off, Offset(motion.box[0].toFloat(), Motion.FLOOR_Y.toFloat()), Offset(motion.box[2].toFloat(), Motion.FLOOR_Y.toFloat()), 2f)
+    motion.wall?.let { x -> drawLine(colours.off, Offset(x.toFloat(), motion.box[1].toFloat()), Offset(x.toFloat(), Motion.FLOOR_Y.toFloat()), 4f) }
     if (trail.size > 1) {
         val path = Path()
         trail.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x.toFloat(), p.y.toFloat()) else path.lineTo(p.x.toFloat(), p.y.toFloat()) }
