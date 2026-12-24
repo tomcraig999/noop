@@ -34,14 +34,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.ContentScale
@@ -56,29 +61,69 @@ import com.noop.ui.Palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
-/** The colours the body drawings use, read once from the design tokens. */
-private data class BodyColours(val base: Color, val off: Color, val main: Color, val also: Color, val kit: Color, val hand: Color, val guide: Color) {
-    fun of(state: MuscleState): Color = when (state) {
+/**
+ * The colours the body drawings use, all worked out from the design tokens. The figure is always
+ * light muscle on a dark panel, in either theme: "bone" is the lighter of the text and surface
+ * tokens and "ink" the darker, and every shade in the drawing is a mix of those two and the red.
+ */
+private data class BodyColours(
+    val panel: Color,
+    val under: Color,
+    val ink: Color,
+    val bone: Color,
+    val offEdge: Color,
+    val main: Color,
+    val mainEdge: Color,
+    val also: Color,
+    val alsoEdge: Color,
+    val lips: Color,
+    val off: Color,
+    val kit: Color,
+    val guide: Color,
+) {
+    fun mid(state: MuscleState): Color = when (state) {
         MuscleState.MAIN -> main
         MuscleState.ALSO -> also
-        MuscleState.OFF -> off
+        MuscleState.OFF -> bone
+    }
+
+    fun edge(state: MuscleState): Color = when (state) {
+        MuscleState.MAIN -> mainEdge
+        MuscleState.ALSO -> alsoEdge
+        MuscleState.OFF -> offEdge
     }
 }
 
 @Composable
-private fun bodyColours() = BodyColours(
-    base = Palette.surfaceInset,
-    off = Palette.hairlineStrong,
-    main = Palette.accent,
-    also = Palette.accent.copy(alpha = 0.42f),
-    kit = Palette.textTertiary,
-    hand = Palette.textSecondary,
-    guide = Palette.textTertiary,
-)
+private fun bodyColours(): BodyColours {
+    val a = Palette.textPrimary
+    val b = Palette.surfaceBase
+    val bone = if (a.luminance() >= b.luminance()) a else b
+    val ink = if (a.luminance() >= b.luminance()) b else a
+    val red = Palette.zone5
+    val also = lerp(red, bone, 0.55f)
+    return BodyColours(
+        panel = ink,
+        under = lerp(ink, bone, 0.13f),
+        ink = ink,
+        bone = bone,
+        offEdge = lerp(bone, ink, 0.5f),
+        main = lerp(red, bone, 0.08f),
+        mainEdge = lerp(red, ink, 0.45f),
+        also = also,
+        alsoEdge = lerp(also, ink, 0.42f),
+        lips = lerp(lerp(bone, red, 0.22f), ink, 0.18f),
+        off = Palette.hairlineStrong,
+        kit = lerp(bone, ink, 0.35f),
+        guide = Palette.textTertiary,
+    )
+}
 
 /** The start and finish photos, full width, changing every second and a bit. Tap to hold one still. */
 @Composable
@@ -158,16 +203,11 @@ private fun StillMap(exercise: Exercise, colours: BodyColours) {
     val described = "Body map. Main muscles: ${exercise.muscles.joinToString(", ")}." +
         if (exercise.alsoWorks.isEmpty()) "" else " Also: ${exercise.alsoWorks.joinToString(", ")}."
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().semantics { contentDescription = described }) {
-        for ((label, shapes) in listOf("Front" to MuscleMap.FRONT, "Back" to MuscleMap.BACK)) {
+        for ((label, back) in listOf("Front" to false, "Back" to true)) {
+            val prims = remember(exercise.id, back) { HumanFigure.standing(exercise.muscles, exercise.alsoWorks, back) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Canvas(Modifier.fillMaxWidth().height(230.dp)) {
-                    inBox(MuscleMap.BOX) {
-                        silhouette(colours.base)
-                        for ((muscle, list) in shapes) {
-                            val colour = colours.of(MuscleMap.state(muscle, exercise.muscles, exercise.alsoWorks))
-                            for (shape in list) shape(shape, colour)
-                        }
-                    }
+                Canvas(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(12.dp)).background(colours.panel).padding(6.dp)) {
+                    inBox(HumanFigure.STANDING_BOX) { prims(prims, colours) }
                 }
                 Text(label, style = NoopType.caption, color = Palette.textTertiary)
             }
@@ -191,7 +231,7 @@ private fun MovingFigure(exercise: Exercise, motion: Motion, colours: BodyColour
     val wide = (motion.box[2] - motion.box[0]) > (motion.box[3] - motion.box[1]) * 1.2
     val figure: @Composable (Modifier) -> Unit = { modifier ->
         Canvas(
-            modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = if (paused) "Play" else "Pause") { paused = !paused }
+            modifier.clip(RoundedCornerShape(12.dp)).background(colours.panel).clickable(onClickLabel = if (paused) "Play" else "Pause") { paused = !paused }
                 .semantics { contentDescription = "${exercise.name}: animated figure, stage ${stage + 1}, ${motion.stages[stage].title}" },
         ) {
             inBox(motion.box) { figure(motion, motion.pose(p), trail, exercise, colours) }
@@ -203,7 +243,7 @@ private fun MovingFigure(exercise: Exercise, motion: Motion, colours: BodyColour
                 val on = i == stage
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(22.dp).clip(CircleShape).background(if (on) colours.main else colours.off), contentAlignment = Alignment.Center) {
-                        Text("${i + 1}", style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold), color = if (on) Palette.surfaceInset else Palette.textSecondary)
+                        Text("${i + 1}", style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold), color = if (on) colours.ink else Palette.textSecondary)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(s.title, style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = if (on) Palette.textPrimary else Palette.textTertiary)
@@ -280,82 +320,153 @@ private fun DrawScope.inBox(box: DoubleArray, block: DrawScope.() -> Unit) {
 
 private fun Point.at() = Offset(x.toFloat(), y.toFloat())
 
-private fun DrawScope.limb(a: Point, b: Point, width: Float, colour: Color) =
-    drawLine(colour, a.at(), b.at(), strokeWidth = width, cap = StrokeCap.Round)
-
-private fun between(a: Point, b: Point, t: Double) = Point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-
-/** The muscle on a limb: a narrower line over the middle of the bone. */
-private fun DrawScope.muscle(a: Point, b: Point, width: Float, colour: Color) = limb(between(a, b, 0.2), between(a, b, 0.8), width, colour)
-
-private fun DrawScope.shape(shape: MapShape, colour: Color) {
-    when (shape) {
-        is MapShape.Oval -> drawOval(colour, Offset((shape.cx - shape.rx).toFloat(), (shape.cy - shape.ry).toFloat()), Size((shape.rx * 2).toFloat(), (shape.ry * 2).toFloat()))
-        is MapShape.Block -> drawRoundRect(colour, Offset(shape.x.toFloat(), shape.y.toFloat()), Size(shape.w.toFloat(), shape.h.toFloat()), CornerRadius(shape.r.toFloat()))
-        is MapShape.Poly -> {
-            val path = Path()
-            shape.points.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x.toFloat(), p.y.toFloat()) else path.lineTo(p.x.toFloat(), p.y.toFloat()) }
-            path.close()
-            drawPath(path, colour)
-        }
+/** A closed curve through every point of a flat x, y outline; a larger [k] hugs the points more tightly. */
+private fun smoothPath(pts: DoubleArray, k: Double): Path {
+    val n = pts.size / 2
+    val path = Path()
+    if (n < 3) return path
+    fun x(i: Int) = pts[2 * ((i % n + n) % n)]
+    fun y(i: Int) = pts[2 * ((i % n + n) % n) + 1]
+    path.moveTo(x(0).toFloat(), y(0).toFloat())
+    for (i in 0 until n) {
+        path.cubicTo(
+            (x(i) + (x(i + 1) - x(i - 1)) / k).toFloat(), (y(i) + (y(i + 1) - y(i - 1)) / k).toFloat(),
+            (x(i + 1) - (x(i + 2) - x(i)) / k).toFloat(), (y(i + 1) - (y(i + 2) - y(i)) / k).toFloat(),
+            x(i + 1).toFloat(), y(i + 1).toFloat(),
+        )
     }
+    path.close()
+    return path
 }
 
-/** The standing body the muscle shapes sit on, front or back alike. */
-private fun DrawScope.silhouette(colour: Color) {
-    drawCircle(colour, 21f, Offset(100f, 32f))
-    drawRoundRect(colour, Offset(91f, 48f), Size(18f, 18f), CornerRadius(5f))
-    val torso = Path().apply {
-        moveTo(58f, 72f); quadraticBezierTo(100f, 60f, 142f, 72f); lineTo(130f, 176f); quadraticBezierTo(134f, 190f, 134f, 204f)
-        lineTo(66f, 204f); quadraticBezierTo(66f, 190f, 70f, 176f); close()
+/** A start point, then six numbers a curve. */
+private fun curvePath(v: DoubleArray): Path {
+    val path = Path()
+    path.moveTo(v[0].toFloat(), v[1].toFloat())
+    var i = 2
+    while (i + 5 < v.size) {
+        path.cubicTo(v[i].toFloat(), v[i + 1].toFloat(), v[i + 2].toFloat(), v[i + 3].toFloat(), v[i + 4].toFloat(), v[i + 5].toFloat())
+        i += 6
     }
-    drawPath(torso, colour)
-    drawPath(torso, colour, style = Stroke(width = 6f))
-    for (sign in listOf(-1f, 1f)) {
-        fun x(v: Float) = 100f + sign * (v - 100f)
-        drawLine(colour, Offset(x(144f), 86f), Offset(x(153f), 140f), 21f, StrokeCap.Round)
-        drawLine(colour, Offset(x(153f), 140f), Offset(x(161f), 196f), 21f, StrokeCap.Round)
-        drawLine(colour, Offset(x(118f), 206f), Offset(x(120f), 292f), 33f, StrokeCap.Round)
-        drawLine(colour, Offset(x(120f), 296f), Offset(x(122f), 384f), 23f, StrokeCap.Round)
-        drawOval(colour, Offset(x(124f) - 13f, 391f), Size(26f, 14f))
-        drawCircle(colour, 9f, Offset(x(163f), 208f))
+    return path
+}
+
+/** Draws the figure's steps in order. */
+private fun DrawScope.prims(prims: List<FigurePrim>, colours: BodyColours) {
+    val outline = Stroke(width = 1.1f, join = StrokeJoin.Round)
+    for (p in prims) when (p) {
+        is FigurePrim.Under -> {
+            val path = smoothPath(p.pts, p.k)
+            drawPath(path, colours.under)
+            drawPath(path, colours.under, style = Stroke(width = p.width.toFloat(), join = StrokeJoin.Round))
+        }
+        is FigurePrim.Muscle -> {
+            val n = p.pts.size / 2
+            var cx = 0.0
+            var cy = 0.0
+            for (i in 0 until n) { cx += p.pts[2 * i]; cy += p.pts[2 * i + 1] }
+            cx /= n; cy /= n
+            var half = 0.0
+            var ext = 0.0
+            for (i in 0 until n) {
+                val dx = p.pts[2 * i] - cx
+                val dy = p.pts[2 * i + 1] - cy
+                half = maxOf(half, abs(dx * p.ax + dy * p.ay))
+                ext = maxOf(ext, abs(-dx * p.ay + dy * p.ax))
+            }
+            half += 0.5; ext += 2.0
+            val path = smoothPath(p.pts, p.k)
+            val edge = colours.edge(p.state)
+            val mid = colours.mid(p.state)
+            drawPath(
+                path,
+                Brush.linearGradient(
+                    0f to edge, 0.42f to mid, 0.62f to mid, 1f to edge,
+                    start = Offset((cx - p.ax * half).toFloat(), (cy - p.ay * half).toFloat()),
+                    end = Offset((cx + p.ax * half).toFloat(), (cy + p.ay * half).toFloat()),
+                ),
+            )
+            if (p.fibres) {
+                // Fine lines along the muscle, bowed outwards, so it reads as fibre and not as a flat panel.
+                val lx = -p.ay
+                val ly = p.ax
+                val fibre = colours.ink.copy(alpha = 0.16f)
+                clipPath(path) {
+                    for (i in -3..3) {
+                        val o = half * i / 4.0
+                        val bow = half * 0.10 * (if (i >= 0) 1 else -1)
+                        val line = Path()
+                        line.moveTo((cx + p.ax * o * 0.55 - lx * ext).toFloat(), (cy + p.ay * o * 0.55 - ly * ext).toFloat())
+                        line.cubicTo(
+                            (cx + p.ax * (o + bow) - lx * ext / 2).toFloat(), (cy + p.ay * (o + bow) - ly * ext / 2).toFloat(),
+                            (cx + p.ax * (o + bow) + lx * ext / 2).toFloat(), (cy + p.ay * (o + bow) + ly * ext / 2).toFloat(),
+                            (cx + p.ax * o * 0.55 + lx * ext).toFloat(), (cy + p.ay * o * 0.55 + ly * ext).toFloat(),
+                        )
+                        drawPath(line, fibre, style = Stroke(width = 0.6f))
+                    }
+                }
+            }
+            drawPath(path, colours.ink, style = outline)
+        }
+        is FigurePrim.Skin -> {
+            val path = smoothPath(p.pts, p.k)
+            val reach = (p.r + hypot(p.cx - p.lx, p.cy - p.ly)).toFloat()
+            drawPath(
+                path,
+                Brush.radialGradient(
+                    0f to colours.bone, 0.55f to lerp(colours.bone, colours.offEdge, 0.22f), 1f to colours.offEdge,
+                    center = Offset(p.lx.toFloat(), p.ly.toFloat()),
+                    radius = reach,
+                ),
+            )
+            clipPath(path) {
+                var i = 0
+                while (i + 3 < p.softs.size) {
+                    val centre = Offset(p.softs[i].toFloat(), p.softs[i + 1].toFloat())
+                    val radius = p.softs[i + 2].toFloat()
+                    drawCircle(
+                        Brush.radialGradient(listOf(colours.ink.copy(alpha = p.softs[i + 3].toFloat()), colours.ink.copy(alpha = 0f)), center = centre, radius = radius),
+                        radius,
+                        centre,
+                    )
+                    i += 4
+                }
+            }
+            drawPath(path, colours.ink, style = outline)
+        }
+        is FigurePrim.Ink -> drawPath(curvePath(p.path), colours.ink.copy(alpha = p.alpha.toFloat()), style = Stroke(width = p.width.toFloat(), cap = StrokeCap.Round))
+        is FigurePrim.Eye -> {
+            val path = curvePath(p.path)
+            drawPath(path, colours.bone)
+            drawPath(path, colours.ink.copy(alpha = 0.85f), style = Stroke(width = 0.6f))
+        }
+        is FigurePrim.Lips -> drawPath(smoothPath(p.pts, p.k), colours.lips)
+        is FigurePrim.Dot -> {
+            val centre = Offset(p.x.toFloat(), p.y.toFloat())
+            val r = p.r.toFloat()
+            if (p.iris) drawCircle(colours.ink, r, centre) else {
+                drawCircle(Brush.radialGradient(listOf(colours.bone, colours.offEdge), center = Offset(centre.x + r * 0.25f, centre.y - r * 0.25f), radius = r * 1.25f), r, centre)
+                drawCircle(colours.ink, r, centre, style = outline)
+            }
+        }
     }
 }
 
 private fun DrawScope.figure(motion: Motion, pose: FigurePose, trail: List<Point>, exercise: Exercise, colours: BodyColours) {
     val main = exercise.muscles
     val also = exercise.alsoWorks
-    fun tint(vararg muscles: String) = colours.of(MuscleMap.strongest(muscles.toList(), main, also))
     val front = motion.view == FigureView.FRONT
 
-    drawLine(colours.off, Offset(motion.box[0].toFloat(), Motion.FLOOR_Y.toFloat()), Offset(motion.box[2].toFloat(), Motion.FLOOR_Y.toFloat()), 2f)
-    motion.wall?.let { x -> drawLine(colours.off, Offset(x.toFloat(), motion.box[1].toFloat()), Offset(x.toFloat(), Motion.FLOOR_Y.toFloat()), 4f) }
+    drawLine(colours.under, Offset(motion.box[0].toFloat(), Motion.FLOOR_Y.toFloat()), Offset(motion.box[2].toFloat(), Motion.FLOOR_Y.toFloat()), 2f)
+    motion.wall?.let { x -> drawLine(colours.under, Offset(x.toFloat(), motion.box[1].toFloat()), Offset(x.toFloat(), Motion.FLOOR_Y.toFloat()), 4f) }
     if (trail.size > 1) {
         val path = Path()
         trail.forEachIndexed { i, p -> if (i == 0) path.moveTo(p.x.toFloat(), p.y.toFloat()) else path.lineTo(p.x.toFloat(), p.y.toFloat()) }
         drawPath(path, colours.guide, style = Stroke(width = 1.8f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 5f))))
     }
-    for (leg in pose.legs) {
-        limb(leg.hip, leg.knee, 30f, colours.base)
-        limb(leg.knee, leg.ankle, 22f, colours.base)
-        limb(leg.ankle, leg.toe, 13f, colours.base)
-        muscle(leg.hip, leg.knee, 17f, tint("Quads", "Hamstrings"))
-        muscle(leg.knee, leg.ankle, 11f, tint("Calves"))
-    }
-    val torsoWidth = if (front) 62f else 40f
-    limb(pose.hip, pose.neck, torsoWidth, colours.base)
-    if (front) {
-        limb(Point(pose.neck.x - Motion.SHOULDER_HALF + 8, pose.neck.y + 6), Point(pose.neck.x + Motion.SHOULDER_HALF - 8, pose.neck.y + 6), 26f, colours.base)
-    }
-    muscle(pose.hip, pose.neck, torsoWidth - 18f, tint("Abs", "Lower back", "Chest", "Lats", "Upper back", "Traps"))
-    for (leg in pose.legs) drawCircle(tint("Glutes"), if (front) 12f else 15f, leg.hip.at())
-    drawCircle(colours.base, Motion.HEAD_RADIUS.toFloat(), pose.head.at())
+    val prims = if (front) HumanFigure.front(pose, main, also) else HumanFigure.side(pose, main, also)
+    prims(prims, colours)
     for (arm in pose.arms) {
-        limb(arm.shoulder, arm.elbow, 20f, colours.base)
-        limb(arm.elbow, arm.wrist, 16f, colours.base)
-        muscle(arm.shoulder, arm.elbow, 11f, tint("Biceps", "Triceps"))
-        muscle(arm.elbow, arm.wrist, 8f, tint("Forearms"))
-        drawCircle(tint("Shoulders"), 13f, arm.shoulder.at())
         if (arm.carries) {
             when (motion.implement) {
                 Implement.KETTLEBELL -> {
@@ -372,8 +483,5 @@ private fun DrawScope.figure(motion: Motion, pose: FigurePose, trail: List<Point
                 Implement.NONE -> Unit
             }
         }
-        // The working hand widens as the palm turns to face forward, the only sign of the turn a flat view can give.
-        val half = if (front && arm.carries) (3.2 + 3.8 * pose.turn).toFloat() else 6f
-        drawOval(colours.hand, Offset(arm.wrist.x.toFloat() - half, arm.wrist.y.toFloat() - 7.5f), Size(half * 2, 15f))
     }
 }

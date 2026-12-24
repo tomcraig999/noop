@@ -35,7 +35,7 @@ import com.noop.ui.Palette
  * change between personal builds, so this is the only way to tell on the phone which one is installed.
  * Raise it by one for every build handed over.
  */
-const val PERSONAL_BUILD = 41
+const val PERSONAL_BUILD = 42
 
 /** A selectable pill used for small either/or choices (slot, unit, meal, sport, preset). */
 @Composable
