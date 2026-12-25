@@ -73,6 +73,7 @@ fun BodyScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
     var state by remember { mutableStateOf<BodyState?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var scaleTest by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { reload++ }
 
     LaunchedEffect(reload) {
@@ -81,6 +82,10 @@ fun BodyScreen(viewModel: AppViewModel) {
 
     ScreenScaffold(title = "Body", subtitle = "Weight and body fat from your scale, by way of Health Connect") {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+            if (scaleTest) {
+                ScaleProbeView { scaleTest = false }
+                return@Column
+            }
             val s = state
             if (s == null) {
                 NoopCard { Text("Asking Health Connect…", style = NoopType.subhead, color = Palette.textSecondary) }
@@ -106,6 +111,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                 }
             }
             AccessCard(s) { permissionLauncher.launch(EXTRA_PERMISSIONS) }
+            ScaleLinkCard { scaleTest = true }
             s.steps?.let { check ->
                 val steps = BodyLogic.diagnoseSteps(check, now)
                 NoopCard {

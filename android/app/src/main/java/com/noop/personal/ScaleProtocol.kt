@@ -1,0 +1,172 @@
+package com.noop.personal
+
+/**
+ * What is publicly documented about the Bluetooth protocol of "QN" body scales (Qingniu / Yolanda
+ * modules, sold as Renpho, FitIndex and others), written as pure functions so every byte rule is
+ * unit tested without a scale.
+ *
+ * Nothing here is taken from any vendor app or from another project's code. The layouts are facts
+ * published in protocol write-ups (the maker's own developer pages, and community notes checked on
+ * real scales), re-implemented from their descriptions. Two different ways of talking exist in this
+ * family, and which one a given scale uses has to be seen on the scale itself:
+ *  - BROADCAST: the scale never accepts a connection and puts the weight in its advertisement,
+ *    under company id 0xFFFF with an AA BB header.
+ *  - CONNECTED: the scale accepts one connection and sends framed messages after a short handshake.
+ *
+ * Every decode below is a CANDIDATE until it has been held against the number on the scale's own
+ * display. The probe screen says so beside each figure.
+ */
+object ScaleProtocol {
+    const val COMPANY_ID = 0xFFFF
+
+    /** Seconds between the Unix epoch and the scale's own epoch, as the write-ups give it. */
+    const val SCALE_EPOCH_OFFSET = 946_702_800L
+
+    const val OP_LIVE = 0x10
+    const val OP_INFO = 0x12
+    const val OP_CONFIG = 0x13
+    const val OP_ACCEPTED = 0x14
+    const val OP_TIME = 0x02
+    const val OP_TIME_SYNC = 0x20
+    const val OP_HISTORY = 0x23
+
+    fun hex(bytes: ByteArray): String = bytes.joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
+
+    fun unhex(text: String): ByteArray {
+        val clean = text.filter { it.isLetterOrDigit() }
+        return ByteArray(clean.length / 2) { clean.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    }
+
+    private fun u(bytes: ByteArray, i: Int) = bytes[i].toInt() and 0xFF
+
+    /** The sum of every byte before the last, kept to one byte: the family's checksum. */
+    fun checksum(body: ByteArray, count: Int = body.size): Int {
+        var sum = 0
+        for (i in 0 until count) sum += u(body, i)
+        return sum and 0xFF
+    }
+
+    /** True when the last byte is the checksum of the rest. */
+    fun checksumOk(frame: ByteArray): Boolean = frame.size >= 2 && checksum(frame, frame.size - 1) == u(frame, frame.size - 1)
+
+    private fun closed(vararg body: Int): ByteArray {
+        val out = ByteArray(body.size + 1) { if (it < body.size) body[it].toByte() else 0 }
+        out[body.size] = checksum(out, body.size).toByte()
+        return out
+    }
+
+    // ── What the app sends on a connection. Both are settings the scale already holds: kilograms and the clock. ──
+
+    /** "Use kilograms": 13 09 [protocol byte] 01 10 00 00 00 [sum]. */
+    fun config(protocolByte: Int): ByteArray = closed(OP_CONFIG, 0x09, protocolByte and 0xFF, 0x01, 0x10, 0x00, 0x00, 0x00)
+
+    fun scaleSeconds(nowMs: Long): Long = nowMs / 1000L - SCALE_EPOCH_OFFSET
+
+    private fun le32(v: Long) = intArrayOf((v and 0xFF).toInt(), ((v shr 8) and 0xFF).toInt(), ((v shr 16) and 0xFF).toInt(), ((v shr 24) and 0xFF).toInt())
+
+    /** The current time, with no checksum: 02 [four bytes, low byte first]. */
+    fun time(nowMs: Long): ByteArray {
+        val t = le32(scaleSeconds(nowMs))
+        return byteArrayOf(OP_TIME.toByte(), t[0].toByte(), t[1].toByte(), t[2].toByte(), t[3].toByte())
+    }
+
+    /** The clock again, framed: 20 08 [protocol byte] [four bytes] [sum]. Sent once the scale accepts the settings. */
+    fun timeSync(protocolByte: Int, nowMs: Long): ByteArray {
+        val t = le32(scaleSeconds(nowMs))
+        return closed(OP_TIME_SYNC, 0x08, protocolByte and 0xFF, t[0], t[1], t[2], t[3])
+    }
+
+    /**
+     * The protocol bytes worth trying, in order. The scale stays silent on a wrong one, so there is
+     * no error to read; the documented behaviour is to echo byte 2 of the scale's first message, but
+     * on the ES-26M that position holds part of the address, so the common fixed values follow.
+     */
+    fun protocolCandidates(info: ByteArray?): List<Int> {
+        val out = ArrayList<Int>()
+        if (info != null && info.size > 2) out.add(u(info, 2))
+        for (c in intArrayOf(0xFF, 0x00, 0x15)) if (c !in out) out.add(c)
+        return out
+    }
+
+    // ── What the scale sends ──
+
+    /** Hundredths of a kilogram on every scale checked; tenths on a few. Chosen by which gives a human weight. */
+    fun weightKg(raw: Int): Double {
+        val hundredths = raw / 100.0
+        return if (hundredths in 15.0..250.0) hundredths else raw / 10.0
+    }
+
+    /** A live weight message on a connection. */
+    data class Live(val weightKg: Double, val rawWeight: Int, val state: Int, val resistanceA: Int?, val resistanceB: Int?, val protocolByte: Int, val checksumOk: Boolean) {
+        /** The documented "locked" value. Other values have been seen while the weight is still moving. */
+        val settled: Boolean get() = state == 1 || state == 2
+    }
+
+    fun live(frame: ByteArray): Live? {
+        if (frame.size < 6 || u(frame, 0) != OP_LIVE) return null
+        val raw = (u(frame, 3) shl 8) or u(frame, 4)
+        val a = if (frame.size >= 8) (u(frame, 6) shl 8) or u(frame, 7) else null
+        val b = if (frame.size >= 10) (u(frame, 8) shl 8) or u(frame, 9) else null
+        return Live(weightKg(raw), raw, u(frame, 5), a, b, u(frame, 2), checksumOk(frame))
+    }
+
+    /** The advertisement of a scale that only broadcasts. [payload] is the manufacturer data after the company id. */
+    data class Broadcast(val weightKg: Double, val rawWeight: Int, val status: Int, val addressEcho: String, val tail: Int?, val trailer: String) {
+        /** Bit 0 or bit 5 of the status byte: the two "settled" markers reported for this family. */
+        val settled: Boolean get() = status and 0x21 != 0
+    }
+
+    fun isBroadcast(payload: ByteArray): Boolean = payload.size >= 19 && u(payload, 0) == 0xAA && u(payload, 1) == 0xBB
+
+    fun broadcast(payload: ByteArray): Broadcast? {
+        if (!isBroadcast(payload)) return null
+        val raw = u(payload, 17) or (u(payload, 18) shl 8)
+        val tail = if (payload.size >= 21) u(payload, 19) or (u(payload, 20) shl 8) else null
+        val address = (2..7).joinToString(":") { "%02X".format(u(payload, it)) }
+        return Broadcast(weightKg(raw), raw, u(payload, 15), address, tail, hex(payload.copyOfRange(minOf(19, payload.size), payload.size)))
+    }
+
+    /** True when either order of [echo]'s six bytes is [address]: scales echo it both ways round. */
+    fun sameAddress(echo: String, address: String): Boolean {
+        val a = echo.uppercase().split(":")
+        val b = address.trim().uppercase().split(":")
+        return a.size == 6 && b.size == 6 && (a == b || a == b.reversed())
+    }
+
+    /** A tidy AA:BB:CC:DD:EE:FF from whatever was typed, or null when it is not six bytes. */
+    fun cleanAddress(typed: String): String? {
+        val digits = typed.uppercase().filter { it in "0123456789ABCDEF" }
+        return if (digits.length == 12) digits.chunked(2).joinToString(":") else null
+    }
+
+    /** Whether an advertisement is worth watching as a possible scale. */
+    fun looksLikeScale(name: String?, manufacturer: Map<Int, ByteArray>, services: List<String>): Boolean {
+        val n = name?.lowercase().orEmpty()
+        if (n.contains("qn-") || n.contains("renpho") || n.contains("scale") || n.contains("yolanda")) return true
+        if (manufacturer[COMPANY_ID]?.let { isBroadcast(it) } == true) return true
+        return services.any { s -> listOf("ffe0", "fff0", "181d", "181b").any { s.lowercase().startsWith("0000$it-") } }
+    }
+
+    /** One line for the log on what a message from the scale appears to be. Worded as a reading of the bytes, not a fact. */
+    fun describe(frame: ByteArray): String {
+        if (frame.isEmpty()) return "empty"
+        val sum = if (checksumOk(frame)) "checksum ok" else "checksum does not match"
+        return when (u(frame, 0)) {
+            OP_LIVE -> live(frame)?.let {
+                "weight message: reads as %.2f kg (raw %d), state byte %d%s, resistance fields %s / %s, protocol byte %02x, %s".format(
+                    it.weightKg, it.rawWeight, it.state, if (it.settled) " = settled" else "", it.resistanceA ?: "-", it.resistanceB ?: "-", it.protocolByte, sum,
+                )
+            } ?: "weight message, too short to read"
+            OP_INFO -> "scale's hello (${frame.size} bytes), $sum"
+            OP_ACCEPTED -> "settings accepted, $sum"
+            0x21 -> "service message after the clock, $sum"
+            OP_HISTORY -> "stored weigh-in, $sum"
+            else -> "message type %02x (%d bytes), %s".format(u(frame, 0), frame.size, sum)
+        }
+    }
+
+    fun describe(b: Broadcast): String =
+        "broadcast: reads as %.2f kg (raw %d), status byte %02x%s, bytes 19-20 = %s, after the weight: %s".format(
+            b.weightKg, b.rawWeight, b.status, if (b.settled) " = settled" else " = moving", b.tail ?: "-", b.trailer,
+        )
+}
