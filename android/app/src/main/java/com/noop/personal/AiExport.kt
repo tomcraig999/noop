@@ -404,10 +404,16 @@ object AiExporter {
         val body = runCatching {
             val weights = LinkedHashMap<String, Double>()
             val fat = LinkedHashMap<String, Double>()
+            val direct = LinkedHashMap<String, Double>()
             for (source in listOf("health-connect", "apple-health")) {
                 repo.appleDaily(source, "0000-01-01", "9999-12-31").forEach { r -> r.weightKg?.let { weights.putIfAbsent(r.day, it) } }
                 repo.metricSeries(source, "body_fat", "0000-00-00", "9999-99-99").forEach { fat.putIfAbsent(it.day, it.value) }
             }
+            // Weigh-ins read straight from the scale fill days no other app reported; the last of a day stands for it.
+            for (w in ScaleStore(context).weighIns()) {
+                direct[java.time.Instant.ofEpochMilli(w.atMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()] = w.weightKg
+            }
+            for ((day, kg) in direct) weights.putIfAbsent(day, kg)
             (weights.keys + fat.keys).toSortedSet().map { BodyDay(it, weights[it], fat[it]) }
         }.getOrDefault(emptyList())
         AiExportBuilder.bodyLine(body.filter { it.day >= from.toString() })?.let { summary.add(it) }

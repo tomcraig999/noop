@@ -45,6 +45,15 @@ class ScaleProbe(private val context: Context) {
     /** The scale's own address if the user typed it; adverts from it are always logged. */
     var wanted: String? = null
 
+    /** When set, the first scale heard (or only [wanted], if that is set) is connected to without a tap. */
+    var connectWhenHeard = false
+
+    /** The protocol byte this scale accepted before, tried first. */
+    var rememberedByte: Int? = null
+
+    /** Called with every weight message, the scale's address and the protocol byte it accepted. */
+    var onWeight: ((frame: ByteArray, address: String, protocolByte: Int) -> Unit)? = null
+
     private val main = Handler(Looper.getMainLooper())
     private val started = System.currentTimeMillis()
     private val lastPayload = HashMap<String, String>()
@@ -121,6 +130,10 @@ class ScaleProbe(private val context: Context) {
         if (at >= 0) devices[at] = entry else devices.add(entry)
         othersSeen.value = devices.count { !it.likelyScale }
         if (!likely) return
+        if (connectWhenHeard && gatt == null && connectable != false && (wanted == null || isWanted)) {
+            stopListening()
+            connect(address)
+        }
         val raw = record?.bytes?.let { ScaleProtocol.hex(trim(it)) }.orEmpty()
         if (lastPayload[address] == raw) return
         lastPayload[address] = raw
@@ -294,6 +307,7 @@ class ScaleProbe(private val context: Context) {
                 answered = true
                 main.removeCallbacks(nextCandidate)
                 ScaleProtocol.live(value)?.let { live.value = it }
+                connected.value?.let { onWeight?.invoke(value, it, protocolByte) }
             }
         }
     }
@@ -304,7 +318,7 @@ class ScaleProbe(private val context: Context) {
             val to = writeTo ?: return
             if (answered || gatt == null) return
             if (tried == 0) {
-                candidates = ScaleProtocol.protocolCandidates(info)
+                candidates = ScaleProtocol.protocolCandidates(info, rememberedByte)
                 if (info == null) note("The scale has not spoken first, so the settings are sent without its hello.")
             }
             if (tried >= candidates.size) {
@@ -336,8 +350,8 @@ class ScaleProbe(private val context: Context) {
         const val MAX_LINES = 3000
         const val LISTEN_MS = 120_000L
         const val CONNECT_MS = 15_000L
-        const val FIRST_WORD_MS = 2_500L
-        const val CANDIDATE_MS = 3_000L
+        const val FIRST_WORD_MS = 1_500L
+        const val CANDIDATE_MS = 1_500L
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 }

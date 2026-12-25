@@ -13,6 +13,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,18 +33,125 @@ import com.noop.ui.Palette
 import com.noop.ui.rememberRequestScan
 import java.io.File
 
-/** The way in from the Body screen. */
+/** Weigh-ins read straight from the scale, and which scale it was. */
+class ScaleStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("personal_scale", Context.MODE_PRIVATE)
+
+    var address: String?
+        get() = prefs.getString("address", null)
+        set(value) = prefs.edit().putString("address", value).apply()
+
+    var protocolByte: Int?
+        get() = prefs.getInt("protocolByte", -1).takeIf { it >= 0 }
+        set(value) = prefs.edit().putInt("protocolByte", value ?: -1).apply()
+
+    fun weighIns(): List<ScaleProtocol.WeighIn> = ScaleProtocol.decode(prefs.getString("weighIns", null))
+
+    fun add(w: ScaleProtocol.WeighIn) = save(weighIns() + w)
+
+    fun removeLast() = save(weighIns().dropLast(1))
+
+    private fun save(list: List<ScaleProtocol.WeighIn>) = prefs.edit().putString("weighIns", ScaleProtocol.encode(list.takeLast(2000))).apply()
+}
+
+private enum class WeighStage { IDLE, LISTENING, CONNECTED, SAVED, NOTHING_HEARD, NO_READING }
+
+/**
+ * Weighing in straight from the scale: listen, connect when it wakes, wait for the number to settle,
+ * save it, let go of the scale. [onSaved] is called once a weigh-in is stored.
+ */
 @Composable
-internal fun ScaleLinkCard(onOpen: () -> Unit) {
+internal fun WeighInCard(onSaved: () -> Unit, onOpenTest: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { ScaleStore(context) }
+    val probe = remember { ScaleProbe(context.applicationContext) }
+    var stage by remember { mutableStateOf(WeighStage.IDLE) }
+    var saved by remember { mutableStateOf<ScaleProtocol.WeighIn?>(null) }
+    var history by remember { mutableStateOf(store.weighIns()) }
+    DisposableEffect(Unit) { onDispose { probe.close() } }
+
+    val start = rememberRequestScan {
+        val capture = ScaleProtocol.Capture()
+        saved = null
+        probe.close()
+        probe.log.clear()
+        probe.wanted = store.address
+        probe.rememberedByte = store.protocolByte
+        probe.connectWhenHeard = true
+        probe.onWeight = { frame, address, byte ->
+            if (stage != WeighStage.SAVED) {
+                stage = WeighStage.CONNECTED
+                capture.feed(frame, System.currentTimeMillis())?.let { w ->
+                    store.add(w)
+                    store.address = address
+                    store.protocolByte = byte
+                    saved = w
+                    history = store.weighIns()
+                    stage = WeighStage.SAVED
+                    probe.close()
+                    onSaved()
+                }
+            }
+        }
+        stage = WeighStage.LISTENING
+        probe.listen()
+    }
+    // The listener and the connection end by themselves; this card has to notice, or it would wait for ever.
+    val listening = probe.listening.value
+    val linked = probe.connected.value
+    val lines = probe.log.size
+    LaunchedEffect(listening, linked, lines) {
+        if (stage == WeighStage.LISTENING && !listening && linked == null &&
+            probe.log.any { l -> ENDINGS.any { l.contains(it) } }
+        ) stage = WeighStage.NOTHING_HEARD
+        if (stage == WeighStage.CONNECTED && linked == null) stage = WeighStage.NO_READING
+    }
+
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Read the scale directly", style = NoopType.headline, color = Palette.textPrimary)
+            Text("Weigh in from the scale", style = NoopType.headline, color = Palette.textPrimary)
+            val text = when (stage) {
+                WeighStage.IDLE -> "Reads the weight straight from the scale over Bluetooth. Close the Renpho app first: the scale talks to one app at a time."
+                WeighStage.LISTENING -> "Listening. Step on the scale with bare feet and stay on."
+                WeighStage.CONNECTED -> "Connected. Stay on until the number settles."
+                WeighStage.SAVED -> saved?.let { "Saved: %.2f kg.".format(it.weightKg) } ?: "Saved."
+                WeighStage.NOTHING_HEARD -> "The scale was not heard, or would not connect. Step on to wake it, make sure the Renpho app is closed, and try again."
+                WeighStage.NO_READING -> "The scale connected but let go before the number settled. Try again and stay on a little longer."
+            }
+            Text(text, style = NoopType.subhead, color = if (stage == WeighStage.SAVED) Palette.statusPositive else Palette.textSecondary)
+            when (stage) {
+                WeighStage.LISTENING, WeighStage.CONNECTED -> NoopButton("Cancel", kind = NoopButtonKind.Secondary, fullWidth = true) { probe.close(); stage = WeighStage.IDLE }
+                else -> NoopButton(if (stage == WeighStage.SAVED) "Weigh in again" else "Weigh in", fullWidth = true, onClick = start)
+            }
+            val recent = history.takeLast(5).reversed()
+            if (recent.isNotEmpty()) {
+                HorizontalDivider(color = Palette.hairlineStrong)
+                Text("Read from the scale", style = NoopType.caption, color = Palette.textTertiary)
+                for (w in recent) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(w.atMs)), style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.weight(1f))
+                        Text("%.2f kg".format(w.weightKg), style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
+                        Text("${w.resistanceA} / ${w.resistanceB}", style = NoopType.subhead, color = Palette.textTertiary)
+                    }
+                }
+                Text(
+                    "The two figures after the weight are the scale's resistance fields. They are kept so it can be seen whether they change from day to day; until they do, nothing is worked out from them.",
+                    style = NoopType.caption,
+                    color = Palette.textTertiary,
+                )
+                Text(
+                    "Remove the last one",
+                    style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold),
+                    color = Palette.accent,
+                    modifier = Modifier.clickable { store.removeLast(); history = store.weighIns(); onSaved() }.padding(vertical = 6.dp),
+                )
+            }
             Text(
-                "A test of reading the Renpho scale over Bluetooth, without the Renpho app or Health Connect. It finds out what the scale sends; it does not save weigh-ins yet.",
-                style = NoopType.subhead,
-                color = Palette.textSecondary,
+                "Scale test and log",
+                style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = Palette.accent,
+                modifier = Modifier.clickable { probe.close(); onOpenTest() }.padding(vertical = 6.dp),
             )
-            NoopButton("Open the scale test", kind = NoopButtonKind.Secondary, fullWidth = true, onClick = onOpen)
         }
     }
 }
@@ -82,7 +190,7 @@ internal fun ScaleProbeView(onBack: () -> Unit) {
                 colors = personalFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (typed.isNotBlank() && address == null) Text("An address is six pairs, like FF:03:00:2A:8E:89.", style = NoopType.caption, color = Palette.statusWarning)
+            if (typed.isNotBlank() && address == null) Text("An address is six pairs, like AA:BB:CC:11:22:33.", style = NoopType.caption, color = Palette.statusWarning)
             if (probe.listening.value) NoopButton("Stop listening", kind = NoopButtonKind.Secondary, fullWidth = true) { probe.stopListening() }
             else NoopButton("Listen", fullWidth = true, onClick = listen)
             NoopButton("Back", kind = NoopButtonKind.Tertiary, fullWidth = true) { probe.close(); onBack() }
@@ -101,7 +209,7 @@ internal fun ScaleProbeView(onBack: () -> Unit) {
                 }
                 if (l != null) {
                     Reading("From the connection", "%.2f kg".format(l.weightKg), if (l.settled) "settled" else "still moving")
-                    Text("Resistance fields: ${l.resistanceA ?: "none"} and ${l.resistanceB ?: "none"}.", style = NoopType.caption, color = Palette.textTertiary)
+                    Text("State byte ${l.state}. Resistance fields: ${l.resistanceA ?: "none"} and ${l.resistanceB ?: "none"}.", style = NoopType.caption, color = Palette.textTertiary)
                 }
                 Text("Check the weight against the scale's own display. Until it matches, treat it as unproven.", style = NoopType.caption, color = Palette.statusWarning)
             }
@@ -187,3 +295,6 @@ private fun shareLog(context: Context, text: String) {
 }
 
 private const val SHOWN_LINES = 60
+
+/** Log lines that mean an attempt is over without a weight. */
+private val ENDINGS = listOf("Stopped listening", "No connection", "Bluetooth is off", "did not allow", "DISCONNECTED", "refused to scan")

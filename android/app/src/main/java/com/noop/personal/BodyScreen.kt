@@ -74,6 +74,7 @@ fun BodyScreen(viewModel: AppViewModel) {
     var state by remember { mutableStateOf<BodyState?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var scaleTest by remember { mutableStateOf(false) }
+    var direct by remember { mutableStateOf(ScaleStore(context).weighIns()) }
     val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { reload++ }
 
     LaunchedEffect(reload) {
@@ -111,7 +112,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                 }
             }
             AccessCard(s) { permissionLauncher.launch(EXTRA_PERMISSIONS) }
-            ScaleLinkCard { scaleTest = true }
+            WeighInCard(onSaved = { direct = ScaleStore(context).weighIns() }, onOpenTest = { scaleTest = true })
             s.steps?.let { check ->
                 val steps = BodyLogic.diagnoseSteps(check, now)
                 NoopCard {
@@ -132,9 +133,10 @@ fun BodyScreen(viewModel: AppViewModel) {
                     }
                 }
             }
-            if (s.readings.isNotEmpty()) {
-                LatestCard(s.readings)
-                HistoryCard(s.readings)
+            val all = ScaleProtocol.withDirect(s.readings, direct)
+            if (all.isNotEmpty()) {
+                LatestCard(all)
+                HistoryCard(all)
             }
         }
     }

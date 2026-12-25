@@ -47,14 +47,78 @@ class ScaleProtocolTest {
     }
 
     @Test fun protocolBytesToTry() {
-        assertEquals(listOf(0x89, 0xFF, 0x00, 0x15), ScaleProtocol.protocolCandidates(h("12 12 89 8e 2a 00 03 ff")))
-        assertEquals(listOf(0xFF, 0x00, 0x15), ScaleProtocol.protocolCandidates(h("12 12 ff 03 00 2a 8e 89")))
-        assertEquals(listOf(0xFF, 0x00, 0x15), ScaleProtocol.protocolCandidates(null))
+        assertEquals(listOf(0x00, 0x33, 0xFF, 0x15), ScaleProtocol.protocolCandidates(h("12 12 33 22 11 cc bb aa")))
+        assertEquals(listOf(0x00, 0xFF, 0x15), ScaleProtocol.protocolCandidates(h("12 11 ff 33 22 11 cc bb aa 03 03 05 00 00 05 07 d0")))
+        assertEquals(listOf(0x00, 0xFF, 0x15), ScaleProtocol.protocolCandidates(null))
+        assertEquals(listOf(0x15, 0x00, 0xFF), ScaleProtocol.protocolCandidates(null, remembered = 0x15))
+    }
+
+    // Messages below are from the ES-26M-W's own log of 2026-12-25 (build 43's scale test).
+    @Test fun theScalesOwnMessagesRead() {
+        assertTrue(ScaleProtocol.checksumOk(h("12 11 ff 33 22 11 cc bb aa 03 03 05 00 00 05 07 d0")))
+        assertTrue(ScaleProtocol.checksumOk(h("14 0b ff 00 00 01 00 00 00 00 1f")))
+        assertArrayEquals(h("13 09 00 01 10 00 00 00 2d"), ScaleProtocol.config(0x00))
+        val settled = ScaleProtocol.live(h("10 0b ff 1a 40 01 01 fe 01 f6 6b"))!!
+        assertEquals(67.20, settled.weightKg, 1e-9)
+        assertTrue(settled.settled && settled.checksumOk)
+        assertEquals(510, settled.resistanceA)
+        assertEquals(502, settled.resistanceB)
+        // The same weight, no resistance: states 0x00 and 0x11 are not a finished reading.
+        assertFalse(ScaleProtocol.live(h("10 0b ff 1a 40 00 00 00 00 00 74"))!!.settled)
+        assertFalse(ScaleProtocol.live(h("10 0b ff 1a 40 11 00 00 00 00 85"))!!.settled)
+    }
+
+    @Test fun captureWaitsForEightSettledMessagesAndTakesTheMiddleResistance() {
+        val frames = listOf("01 fe 01 f6 6b", "01 fd 01 f5 69", "01 f3 01 fa 64", "01 fc 01 f6 69", "01 f6 01 f7 64", "01 f8 01 f6 65", "01 fd 01 f2 66", "01 f1 01 f4 5c")
+            .map { h("10 0b ff 1a 40 01 $it") }
+        val capture = ScaleProtocol.Capture()
+        for (f in frames.dropLast(1)) assertNull(capture.feed(f, 1L))
+        assertEquals(7, capture.gathered)
+        val w = capture.feed(frames.last(), 42L)!!
+        assertEquals(42L, w.atMs)
+        assertEquals(67.20, w.weightKg, 1e-9)
+        assertEquals(8, w.frames)
+        // A: 497 499 502 504 508 509 509 510 -> (504 + 508 + 1) / 2 = 506. B: 498 500 501 502 502 502 503 506 -> 502.
+        assertEquals(506, w.resistanceA)
+        assertEquals(502, w.resistanceB)
+        assertEquals(13, w.spreadA)
+        assertEquals(8, w.spreadB)
+    }
+
+    @Test fun captureStartsAgainWhenTheReadingIsInterrupted() {
+        val settled = h("10 0b ff 1a 40 01 01 fe 01 f6 6b")
+        val capture = ScaleProtocol.Capture()
+        repeat(5) { assertNull(capture.feed(settled, 1L)) }
+        assertNull(capture.feed(h("10 0b ff 1a 40 00 00 00 00 00 74"), 1L))
+        assertEquals(0, capture.gathered)
+        repeat(3) { assertNull(capture.feed(settled, 1L)) }
+        // A different weight starts the count again; a bad checksum is ignored outright.
+        assertNull(capture.feed(h("10 0b ff 1a 4a 01 01 fe 01 f6 75"), 1L))
+        assertEquals(1, capture.gathered)
+        assertNull(capture.feed(h("10 0b ff 1a 4a 01 01 fe 01 f6 00"), 1L))
+        assertEquals(1, capture.gathered)
+        assertNull(capture.feed(h("12 11 ff 33 22 11 cc bb aa 03 03 05 00 00 05 07 d0"), 1L))
+    }
+
+    @Test fun weighInsSurviveSavingAndAreNotCountedTwice() {
+        val w = ScaleProtocol.WeighIn(1_000_000L, 67.2, 506, 502, 8, 13, 8)
+        assertEquals(listOf(w), ScaleProtocol.decode(ScaleProtocol.encode(listOf(w))))
+        assertEquals(emptyList<ScaleProtocol.WeighIn>(), ScaleProtocol.decode("nonsense"))
+        val fromApp = BodyReading(BodyKind.WEIGHT, 1_000_000L + 4 * 60_000L, 67.2, "com.qingniu.renpho")
+        val fat = BodyReading(BodyKind.BODY_FAT, 1_000_000L, 18.0, "com.qingniu.renpho")
+        assertEquals(listOf(fromApp, fat), ScaleProtocol.withDirect(listOf(fromApp, fat), listOf(w)))
+        val later = w.copy(atMs = 1_000_000L + 60 * 60_000L)
+        val merged = ScaleProtocol.withDirect(listOf(fromApp, fat), listOf(w, later))
+        assertEquals(3, merged.size)
+        assertEquals(ScaleProtocol.DIRECT_SOURCE, merged.last().source)
+        assertEquals("the scale, over Bluetooth", BodyLogic.sourceName(merged.last().source))
+        // A different weight minutes apart is a different weigh-in.
+        assertEquals(3, ScaleProtocol.withDirect(listOf(fromApp, fat), listOf(w.copy(weightKg = 68.0))).size)
     }
 
     @Test fun broadcastFromThePublishedExample() {
         // The tail of a published settled frame: status 23, weight 58 1b = 7000 = 70.00 kg, then 88 13 03 b3 12.
-        val settled = h("aa bb 89 8e 2a 00 03 ff 00 00 00 6a ff ff ff 23 a0 58 1b 88 13 03 b3 12")
+        val settled = h("aa bb 33 22 11 cc bb aa 00 00 00 6a ff ff ff 23 a0 58 1b 88 13 03 b3 12")
         assertEquals(24, settled.size)
         val b = ScaleProtocol.broadcast(settled)!!
         assertEquals(70.00, b.weightKg, 1e-9)
@@ -62,16 +126,16 @@ class ScaleProtocolTest {
         assertEquals(0x23, b.status)
         assertEquals(5000, b.tail)
         assertEquals("88 13 03 b3 12", b.trailer)
-        assertTrue(ScaleProtocol.sameAddress(b.addressEcho, "FF:03:00:2A:8E:89"))
-        assertTrue(ScaleProtocol.sameAddress(b.addressEcho, "89:8e:2a:00:03:ff"))
-        assertFalse(ScaleProtocol.sameAddress(b.addressEcho, "FF:03:00:2A:8E:88"))
-        val moving = ScaleProtocol.broadcast(h("aa bb 89 8e 2a 00 03 ff 00 00 00 6a ff ff ff 02 a0 6c 1b 88 13 03 8c 12"))!!
+        assertTrue(ScaleProtocol.sameAddress(b.addressEcho, "AA:BB:CC:11:22:33"))
+        assertTrue(ScaleProtocol.sameAddress(b.addressEcho, "33:22:11:cc:bb:aa"))
+        assertFalse(ScaleProtocol.sameAddress(b.addressEcho, "AA:BB:CC:11:22:34"))
+        val moving = ScaleProtocol.broadcast(h("aa bb 33 22 11 cc bb aa 00 00 00 6a ff ff ff 02 a0 6c 1b 88 13 03 8c 12"))!!
         assertEquals(70.20, moving.weightKg, 1e-9)
         assertFalse(moving.settled)
-        assertTrue(ScaleProtocol.broadcast(h("aa bb 89 8e 2a 00 03 ff 00 00 00 6a ff ff ff 15 a0 58 1b"))!!.settled)
-        assertFalse(ScaleProtocol.broadcast(h("aa bb 89 8e 2a 00 03 ff 00 00 00 6a ff ff ff 14 a0 58 1b"))!!.settled)
+        assertTrue(ScaleProtocol.broadcast(h("aa bb 33 22 11 cc bb aa 00 00 00 6a ff ff ff 15 a0 58 1b"))!!.settled)
+        assertFalse(ScaleProtocol.broadcast(h("aa bb 33 22 11 cc bb aa 00 00 00 6a ff ff ff 14 a0 58 1b"))!!.settled)
         assertNull(ScaleProtocol.broadcast(h("aa bb 01 02")))
-        assertNull(ScaleProtocol.broadcast(h("04 65 01 00 00 89 8e 2a 00 03 ff 00 00 00 00 00 00 00 00 00")))
+        assertNull(ScaleProtocol.broadcast(h("04 65 01 00 00 33 22 11 cc bb aa 00 00 00 00 00 00 00 00 00")))
     }
 
     @Test fun weightUsesTenthsOnlyWhenHundredthsIsNotAHumanWeight() {
@@ -82,11 +146,11 @@ class ScaleProtocolTest {
 
     @Test fun pickingOutAScaleAndTidyingAnAddress() {
         assertTrue(ScaleProtocol.looksLikeScale("QN-Scale", emptyMap(), emptyList()))
-        assertTrue(ScaleProtocol.looksLikeScale(null, mapOf(0xFFFF to h("aa bb 89 8e 2a 00 03 ff 00 00 00 6a ff ff ff 15 a0 58 1b")), emptyList()))
+        assertTrue(ScaleProtocol.looksLikeScale(null, mapOf(0xFFFF to h("aa bb 33 22 11 cc bb aa 00 00 00 6a ff ff ff 15 a0 58 1b")), emptyList()))
         assertTrue(ScaleProtocol.looksLikeScale(null, emptyMap(), listOf("0000ffe0-0000-1000-8000-00805f9b34fb")))
         assertFalse(ScaleProtocol.looksLikeScale("WHOOP 4A0934182", mapOf(0x004C to h("10 05")), listOf("61080001-8d6d-82b8-614a-1c8cb0f8dcc6")))
-        assertEquals("FF:03:00:2A:8E:89", ScaleProtocol.cleanAddress("ff:03:00:2a:8e: 89"))
-        assertEquals("FF:03:00:2A:8E:89", ScaleProtocol.cleanAddress("FF03002A8E89"))
+        assertEquals("AA:BB:CC:11:22:33", ScaleProtocol.cleanAddress("aa:bb:cc:11:22: 33"))
+        assertEquals("AA:BB:CC:11:22:33", ScaleProtocol.cleanAddress("AABBCC112233"))
         assertNull(ScaleProtocol.cleanAddress("FF:03:00"))
     }
 

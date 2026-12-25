@@ -78,13 +78,19 @@ object ScaleProtocol {
 
     /**
      * The protocol bytes worth trying, in order. The scale stays silent on a wrong one, so there is
-     * no error to read; the documented behaviour is to echo byte 2 of the scale's first message, but
-     * on the ES-26M that position holds part of the address, so the common fixed values follow.
+     * no error to read. [remembered] is the byte this scale accepted before. After it comes 00, the
+     * byte the ES-26M-W was seen to accept (2026-12-25: it ignored the settings sent with its own
+     * hello's byte, ff, and accepted them with 00 a fifth of a second later), then the hello's byte,
+     * which is what the write-ups say to echo, then the other values seen in this family.
      */
-    fun protocolCandidates(info: ByteArray?): List<Int> {
+    fun protocolCandidates(info: ByteArray?, remembered: Int? = null): List<Int> {
         val out = ArrayList<Int>()
-        if (info != null && info.size > 2) out.add(u(info, 2))
-        for (c in intArrayOf(0xFF, 0x00, 0x15)) if (c !in out) out.add(c)
+        fun add(c: Int) { if (c !in out) out.add(c) }
+        remembered?.let { add(it and 0xFF) }
+        add(0x00)
+        if (info != null && info.size > 2) add(u(info, 2))
+        add(0xFF)
+        add(0x15)
         return out
     }
 
@@ -98,8 +104,11 @@ object ScaleProtocol {
 
     /** A live weight message on a connection. */
     data class Live(val weightKg: Double, val rawWeight: Int, val state: Int, val resistanceA: Int?, val resistanceB: Int?, val protocolByte: Int, val checksumOk: Boolean) {
-        /** The documented "locked" value. Other values have been seen while the weight is still moving. */
-        val settled: Boolean get() = state == 1 || state == 2
+        /**
+         * State 1 is the documented "locked" value and the only one seen to carry resistance figures.
+         * On the ES-26M-W, 0x00 and 0x11 also appear with the same weight and no resistance.
+         */
+        val settled: Boolean get() = state == 1
     }
 
     fun live(frame: ByteArray): Live? {
@@ -169,4 +178,69 @@ object ScaleProtocol {
         "broadcast: reads as %.2f kg (raw %d), status byte %02x%s, bytes 19-20 = %s, after the weight: %s".format(
             b.weightKg, b.rawWeight, b.status, if (b.settled) " = settled" else " = moving", b.tail ?: "-", b.trailer,
         )
+
+    /** One weigh-in read straight from the scale. The resistance figures are the scale's raw fields, not yet shown to mean anything. */
+    data class WeighIn(val atMs: Long, val weightKg: Double, val resistanceA: Int, val resistanceB: Int, val frames: Int, val spreadA: Int, val spreadB: Int)
+
+    /**
+     * Turns the scale's stream of weight messages into one weigh-in. It waits for [NEEDED] settled
+     * messages at the same weight, in a row, each with a good checksum, and takes the middle value
+     * of each resistance field, since those flutter from message to message.
+     */
+    class Capture {
+        private val a = ArrayList<Int>()
+        private val b = ArrayList<Int>()
+        private var raw = -1
+
+        /** How many settled messages have been gathered so far. */
+        val gathered: Int get() = a.size
+
+        fun feed(frame: ByteArray, nowMs: Long): WeighIn? {
+            val live = live(frame) ?: return null
+            if (!live.checksumOk) return null
+            if (!live.settled || live.resistanceA == null || live.resistanceB == null || live.rawWeight == 0) {
+                a.clear(); b.clear(); raw = -1
+                return null
+            }
+            if (live.rawWeight != raw) { a.clear(); b.clear(); raw = live.rawWeight }
+            a.add(live.resistanceA); b.add(live.resistanceB)
+            if (a.size < NEEDED) return null
+            return WeighIn(nowMs, live.weightKg, median(a), median(b), a.size, a.max() - a.min(), b.max() - b.min())
+        }
+
+        private fun median(v: List<Int>): Int = v.sorted().let { if (it.size % 2 == 1) it[it.size / 2] else (it[it.size / 2 - 1] + it[it.size / 2] + 1) / 2 }
+
+        companion object { const val NEEDED = 8 }
+    }
+
+    fun encode(list: List<WeighIn>): String {
+        val array = org.json.JSONArray()
+        for (w in list) array.put(org.json.JSONObject().put("t", w.atMs).put("kg", w.weightKg).put("a", w.resistanceA).put("b", w.resistanceB).put("n", w.frames).put("sa", w.spreadA).put("sb", w.spreadB))
+        return array.toString()
+    }
+
+    fun decode(raw: String?): List<WeighIn> = try {
+        if (raw == null) emptyList() else org.json.JSONArray(raw).let { array ->
+            (0 until array.length()).map { array.getJSONObject(it).let { o -> WeighIn(o.getLong("t"), o.getDouble("kg"), o.getInt("a"), o.getInt("b"), o.getInt("n"), o.optInt("sa", 0), o.optInt("sb", 0)) } }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /** The name the Body screen shows as the source of a weigh-in read straight from the scale. */
+    const val DIRECT_SOURCE = "scale-bluetooth"
+
+    /**
+     * The readings with the scale's own weigh-ins added. A direct weigh-in is left out when another
+     * app already reported the same one (within [SAME_MINUTES] minutes and [SAME_KG] kg), so one
+     * step on the scale is never counted twice.
+     */
+    fun withDirect(readings: List<BodyReading>, direct: List<WeighIn>): List<BodyReading> {
+        val weights = readings.filter { it.kind == BodyKind.WEIGHT }
+        val added = direct.filter { w -> weights.none { kotlin.math.abs(it.atMs - w.atMs) <= SAME_MINUTES * 60_000L && kotlin.math.abs(it.value - w.weightKg) <= SAME_KG } }
+        return readings + added.map { BodyReading(BodyKind.WEIGHT, it.atMs, it.weightKg, DIRECT_SOURCE) }
+    }
+
+    const val SAME_MINUTES = 10L
+    const val SAME_KG = 0.15
 }
