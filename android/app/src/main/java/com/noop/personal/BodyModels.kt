@@ -81,6 +81,7 @@ object BodyLogic {
     /** A readable name for the app that wrote a reading; an unknown app is shown by its package name. */
     fun sourceName(packageName: String): String =
         if (packageName == ScaleProtocol.DIRECT_SOURCE) "the scale, over Bluetooth"
+        else if (packageName == ScaleBody.ESTIMATE_SOURCE) "worked out from the scale's resistance"
         else SOURCES[packageName] ?: if (packageName.contains("renpho", ignoreCase = true)) "Renpho" else packageName.ifEmpty { "an unnamed app" }
 
     fun latest(readings: List<BodyReading>, kind: BodyKind): BodyReading? = readings.filter { it.kind == kind }.maxByOrNull { it.atMs }

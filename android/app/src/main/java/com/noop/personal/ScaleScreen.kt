@@ -45,6 +45,11 @@ class ScaleStore(context: Context) {
         get() = prefs.getInt("protocolByte", -1).takeIf { it >= 0 }
         set(value) = prefs.edit().putInt("protocolByte", value ?: -1).apply()
 
+    /** The tuning last worked out against the Renpho app, in percentage points of body fat. */
+    var tuning: Double?
+        get() = if (prefs.contains("tuning")) prefs.getFloat("tuning", 0f).toDouble() else null
+        set(value) = prefs.edit().apply { if (value == null) remove("tuning") else putFloat("tuning", value.toFloat()) }.apply()
+
     fun weighIns(): List<ScaleProtocol.WeighIn> = ScaleProtocol.decode(prefs.getString("weighIns", null))
 
     fun add(w: ScaleProtocol.WeighIn) = save(weighIns() + w)
@@ -61,7 +66,7 @@ private enum class WeighStage { IDLE, LISTENING, CONNECTED, SAVED, NOTHING_HEARD
  * save it, let go of the scale. [onSaved] is called once a weigh-in is stored.
  */
 @Composable
-internal fun WeighInCard(onSaved: () -> Unit, onOpenTest: () -> Unit) {
+internal fun WeighInCard(readings: List<BodyReading>, profile: ScaleBody.Profile, onSaved: () -> Unit, onOpenTest: () -> Unit) {
     val context = LocalContext.current
     val store = remember { ScaleStore(context) }
     val probe = remember { ScaleProbe(context.applicationContext) }
@@ -114,7 +119,9 @@ internal fun WeighInCard(onSaved: () -> Unit, onOpenTest: () -> Unit) {
                 WeighStage.IDLE -> "Reads the weight straight from the scale over Bluetooth. Close the Renpho app first: the scale talks to one app at a time."
                 WeighStage.LISTENING -> "Listening. Step on the scale with bare feet and stay on."
                 WeighStage.CONNECTED -> "Connected. Stay on until the number settles."
-                WeighStage.SAVED -> saved?.let { "Saved: %.2f kg.".format(it.weightKg) } ?: "Saved."
+                WeighStage.SAVED -> saved?.let {
+                    "Saved: %.2f kg.".format(it.weightKg) + if (ScaleBody.usable(it)) "" else " The scale did not measure the body this time, which needs bare feet, so there is weight only."
+                } ?: "Saved."
                 WeighStage.NOTHING_HEARD -> "The scale was not heard, or would not connect. Step on to wake it, make sure the Renpho app is closed, and try again."
                 WeighStage.NO_READING -> "The scale connected but let go before the number settled. Try again and stay on a little longer."
             }
@@ -123,19 +130,34 @@ internal fun WeighInCard(onSaved: () -> Unit, onOpenTest: () -> Unit) {
                 WeighStage.LISTENING, WeighStage.CONNECTED -> NoopButton("Cancel", kind = NoopButtonKind.Secondary, fullWidth = true) { probe.close(); stage = WeighStage.IDLE }
                 else -> NoopButton(if (stage == WeighStage.SAVED) "Weigh in again" else "Weigh in", fullWidth = true, onClick = start)
             }
+            val pairs = ScaleBody.pairs(history, readings)
+            val fresh = ScaleBody.offset(pairs, profile)
+            if (fresh != null && fresh.toFloat() != store.tuning?.toFloat()) store.tuning = fresh
+            val tuning = fresh ?: store.tuning
             val recent = history.takeLast(5).reversed()
             if (recent.isNotEmpty()) {
                 HorizontalDivider(color = Palette.hairlineStrong)
                 Text("Read from the scale", style = NoopType.caption, color = Palette.textTertiary)
                 for (w in recent) {
+                    val e = ScaleBody.estimate(w, profile, tuning)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(w.atMs)), style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.weight(1f))
                         Text("%.2f kg".format(w.weightKg), style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
-                        Text("${w.resistanceA} / ${w.resistanceB}", style = NoopType.subhead, color = Palette.textTertiary)
+                        Text(if (e != null) "%.1f%% fat".format(e.bodyFatPct) else "weight only", style = NoopType.subhead, color = Palette.textSecondary)
+                    }
+                    if (e != null) {
+                        Text(
+                            "Fat-free %.1f kg, water %.1f kg, resting %.0f kcal, BMI %.1f. Resistance %d.".format(e.fatFreeKg, e.waterKg, e.restingKcal, e.bmi, w.resistanceA),
+                            style = NoopType.caption,
+                            color = Palette.textTertiary,
+                        )
                     }
                 }
+                val who = when (profile.sex) { "male" -> "male"; "female" -> "female"; else -> "the mean of the male and female formulas" }
                 Text(
-                    "The two figures after the weight are the scale's resistance fields. They are kept so it can be seen whether they change from day to day; until they do, nothing is worked out from them.",
+                    "Body fat is an estimate from the scale's resistance by a published formula, using height %.0f cm and %s from your profile. ".format(profile.heightCm, who) +
+                        if (tuning != null) "It is tuned to weigh-ins also taken in the Renpho app (%+.1f points%s).".format(tuning, if (pairs.isEmpty()) "" else ", from ${pairs.size}")
+                        else "It is not tuned yet: weigh in with the Renpho app, then straight away here, and it will be brought into line with Renpho's figure.",
                     style = NoopType.caption,
                     color = Palette.textTertiary,
                 )

@@ -92,6 +92,7 @@ class ScaleProtocolTest {
         assertNull(capture.feed(h("10 0b ff 1a 40 00 00 00 00 00 74"), 1L))
         assertEquals(0, capture.gathered)
         repeat(3) { assertNull(capture.feed(settled, 1L)) }
+        assertEquals(3, capture.gathered)
         // A different weight starts the count again; a bad checksum is ignored outright.
         assertNull(capture.feed(h("10 0b ff 1a 4a 01 01 fe 01 f6 75"), 1L))
         assertEquals(1, capture.gathered)
@@ -159,5 +160,91 @@ class ScaleProtocolTest {
         assertTrue(line, line.contains("81.10 kg") && line.contains("settled") && line.contains("533 / 484") && line.contains("checksum ok"))
         assertTrue(ScaleProtocol.describe(h("12 0f 15 33 22 11 cc bb aa 31 05 31 00 05 39")).contains("hello (15 bytes), checksum ok"))
         assertNotNull(ScaleProtocol.describe(ByteArray(0)))
+    }
+
+    @Test fun shoesOnGivesTheWeightAloneAfterALongWait() {
+        val weighing = h("10 0b ff 1a 40 00 00 00 00 00 74")
+        val measuring = h("10 0b ff 1a 40 11 00 00 00 00 85")
+        val capture = ScaleProtocol.Capture()
+        // The longest run seen before the body figures arrived was 29 messages; that must not end the wait.
+        repeat(17) { assertNull(capture.feed(weighing, 1L)) }
+        repeat(12) { assertNull(capture.feed(measuring, 1L)) }
+        repeat(15) { assertNull(capture.feed(weighing, 1L)) }
+        val w = capture.feed(weighing, 9L)!!
+        assertEquals(67.20, w.weightKg, 1e-9)
+        assertEquals(0, w.resistanceA)
+        assertFalse(ScaleBody.usable(w))
+        // A settled message with zero resistance (slippers) is not a body reading either.
+        val zero = ScaleProtocol.Capture()
+        repeat(44) { assertNull(zero.feed(h("10 0b ff 1a 40 01 00 00 00 00 75"), 1L)) }
+        assertEquals(0, zero.feed(h("10 0b ff 1a 40 01 00 00 00 00 75"), 1L)!!.resistanceB)
+    }
+
+    @Test fun bodyFatByThePublishedFormula() {
+        val w = ScaleProtocol.WeighIn(0L, 65.5, 500, 500, 8, 0, 0)
+        val man = ScaleBody.Profile(173.0, "male")
+        // 173^2 / 500 = 59.858; -10.68 + 0.65 x 59.858 + 0.26 x 65.5 + 0.02 x 500 = 55.2577 kg fat-free.
+        assertEquals(55.2577, ScaleBody.fatFreeKg(65.5, 173.0, 500, "male"), 1e-4)
+        assertEquals(15.637, ScaleBody.untunedBodyFatPct(w, man)!!, 1e-3)
+        // -9.53 + 0.69 x 59.858 + 0.17 x 65.5 + 10 = 52.907
+        assertEquals(52.907, ScaleBody.fatFreeKg(65.5, 173.0, 500, "female"), 1e-3)
+        assertEquals((55.2577 + 52.907) / 2, ScaleBody.fatFreeKg(65.5, 173.0, 500, "nonbinary"), 1e-3)
+        val e = ScaleBody.estimate(w, man, null)!!
+        assertEquals(15.637, e.bodyFatPct, 1e-3)
+        assertEquals(55.2577, e.fatFreeKg, 1e-3)
+        assertEquals(65.5 - 55.2577, e.fatKg, 1e-3)
+        assertEquals(55.2577 * 0.722, e.waterKg, 1e-3)
+        assertEquals(370 + 21.6 * 55.2577, e.restingKcal, 1e-2)
+        assertEquals(21.885, e.bmi, 1e-3)
+        // More resistance means less fat-free mass and more fat: the figure follows the measurement.
+        assertTrue(ScaleBody.untunedBodyFatPct(w.copy(resistanceA = 600), man)!! > 15.637)
+        assertTrue(ScaleBody.untunedBodyFatPct(w.copy(resistanceA = 420), man)!! < 15.637)
+        assertNull(ScaleBody.estimate(w.copy(resistanceA = 0), man, null))
+        assertNull(ScaleBody.estimate(w.copy(resistanceA = 5000), man, null))
+    }
+
+    @Test fun tuningComesFromWeighInsAlsoTakenInRenpho() {
+        val man = ScaleBody.Profile(173.0, "male")
+        val minute = 60_000L
+        val here = ScaleProtocol.WeighIn(100 * minute, 65.5, 500, 500, 8, 0, 0)
+        val renphoWeight = BodyReading(BodyKind.WEIGHT, 96 * minute, 65.5, "com.qingniu.renpho")
+        val renphoFat = BodyReading(BodyKind.BODY_FAT, 96 * minute, 13.4, "com.qingniu.renpho")
+        val pairs = ScaleBody.pairs(listOf(here), listOf(renphoWeight, renphoFat))
+        assertEquals(1, pairs.size)
+        val offset = ScaleBody.offset(pairs, man)!!
+        assertEquals(13.4 - 15.637, offset, 1e-3)
+        assertEquals(13.4, ScaleBody.estimate(here, man, offset)!!.bodyFatPct, 1e-3)
+        assertEquals(15.637, ScaleBody.estimate(here, man, offset)!!.untunedBodyFatPct, 1e-3)
+        // Not a pair: too far apart, a different weight, a weigh-in without the body measured, or this app's own estimate.
+        assertTrue(ScaleBody.pairs(listOf(here.copy(atMs = 200 * minute)), listOf(renphoWeight, renphoFat)).isEmpty())
+        assertTrue(ScaleBody.pairs(listOf(here.copy(weightKg = 66.4)), listOf(renphoWeight, renphoFat)).isEmpty())
+        assertTrue(ScaleBody.pairs(listOf(here.copy(resistanceA = 0)), listOf(renphoWeight, renphoFat)).isEmpty())
+        assertTrue(ScaleBody.pairs(listOf(here), listOf(renphoFat.copy(source = ScaleBody.ESTIMATE_SOURCE))).isEmpty())
+        assertNull(ScaleBody.offset(emptyList(), man))
+    }
+
+    @Test fun bodyScreenGetsEstimatesExceptWhereRenphoAlreadyGaveThem() {
+        val man = ScaleBody.Profile(173.0, "male")
+        val minute = 60_000L
+        val paired = ScaleProtocol.WeighIn(100 * minute, 65.5, 500, 500, 8, 0, 0)
+        val alone = ScaleProtocol.WeighIn(2000 * minute, 65.8, 510, 505, 8, 0, 0)
+        val shoes = ScaleProtocol.WeighIn(3000 * minute, 66.9, 0, 0, 45, 0, 0)
+        val renpho = listOf(
+            BodyReading(BodyKind.WEIGHT, 96 * minute, 65.5, "com.qingniu.renpho"),
+            BodyReading(BodyKind.BODY_FAT, 96 * minute, 13.4, "com.qingniu.renpho"),
+        )
+        val all = ScaleBody.withDirect(renpho, listOf(paired, alone, shoes), man)
+        val estimates = all.filter { it.source == ScaleBody.ESTIMATE_SOURCE }
+        assertEquals(setOf(BodyKind.BODY_FAT, BodyKind.LEAN_MASS, BodyKind.BODY_WATER, BodyKind.RESTING_ENERGY), estimates.map { it.kind }.toSet())
+        assertTrue(estimates.all { it.atMs == alone.atMs })
+        val fat = estimates.first { it.kind == BodyKind.BODY_FAT }.value
+        val gap = 13.4 - ScaleBody.untunedBodyFatPct(paired, man)!!
+        assertEquals(ScaleBody.untunedBodyFatPct(alone, man)!! + gap, fat, 1e-9)
+        // The paired weigh-in is Renpho's own (same weight within minutes), so it is not added twice; the other two are.
+        assertEquals(listOf(alone.atMs, shoes.atMs), all.filter { it.source == ScaleProtocol.DIRECT_SOURCE }.map { it.atMs })
+        // With Renpho's readings out of reach, the remembered tuning gives the same figure.
+        val offline = ScaleBody.withDirect(emptyList(), listOf(alone), man, rememberedOffset = gap)
+        assertEquals(fat, offline.first { it.kind == BodyKind.BODY_FAT }.value, 1e-9)
+        assertEquals("worked out from the scale's resistance", BodyLogic.sourceName(ScaleBody.ESTIMATE_SOURCE))
     }
 }

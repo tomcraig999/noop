@@ -75,6 +75,7 @@ fun BodyScreen(viewModel: AppViewModel) {
     var reload by remember { mutableIntStateOf(0) }
     var scaleTest by remember { mutableStateOf(false) }
     var direct by remember { mutableStateOf(ScaleStore(context).weighIns()) }
+    val profile = remember { com.noop.ui.ProfileStore.from(context).let { ScaleBody.Profile(it.heightCm, it.sex) } }
     val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { reload++ }
 
     LaunchedEffect(reload) {
@@ -112,7 +113,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                 }
             }
             AccessCard(s) { permissionLauncher.launch(EXTRA_PERMISSIONS) }
-            WeighInCard(onSaved = { direct = ScaleStore(context).weighIns() }, onOpenTest = { scaleTest = true })
+            WeighInCard(s.readings, profile, onSaved = { direct = ScaleStore(context).weighIns() }, onOpenTest = { scaleTest = true })
             s.steps?.let { check ->
                 val steps = BodyLogic.diagnoseSteps(check, now)
                 NoopCard {
@@ -133,7 +134,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                     }
                 }
             }
-            val all = ScaleProtocol.withDirect(s.readings, direct)
+            val all = ScaleBody.withDirect(s.readings, direct, profile, ScaleStore(context).tuning)
             if (all.isNotEmpty()) {
                 LatestCard(all)
                 HistoryCard(all)
@@ -278,7 +279,11 @@ private fun LatestCard(readings: List<BodyReading>) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text(kind.label, style = NoopType.subhead, color = Palette.textSecondary)
-                        Text(format.format(Instant.ofEpochMilli(figure.latest.atMs).atZone(zone)), style = NoopType.caption, color = Palette.textTertiary)
+                        Text(
+                            format.format(Instant.ofEpochMilli(figure.latest.atMs).atZone(zone)) + ", " + BodyLogic.sourceName(figure.latest.source),
+                            style = NoopType.caption,
+                            color = Palette.textTertiary,
+                        )
                         if (figure.change != null && figure.changeDays != null) {
                             Text("${BodyLogic.signed(figure.change)} ${kind.unit} in ${figure.changeDays} days", style = NoopType.caption, color = Palette.textSecondary)
                         }

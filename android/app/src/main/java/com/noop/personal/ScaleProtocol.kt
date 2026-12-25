@@ -183,34 +183,45 @@ object ScaleProtocol {
     data class WeighIn(val atMs: Long, val weightKg: Double, val resistanceA: Int, val resistanceB: Int, val frames: Int, val spreadA: Int, val spreadB: Int)
 
     /**
-     * Turns the scale's stream of weight messages into one weigh-in. It waits for [NEEDED] settled
-     * messages at the same weight, in a row, each with a good checksum, and takes the middle value
-     * of each resistance field, since those flutter from message to message.
+     * Turns the scale's stream of weight messages into one weigh-in.
+     *
+     * The scale was seen to go through three states at one weight: 0x00 while it weighs, 0x11 while
+     * it measures the body, then 0x01 with the two resistance figures. So this waits for [NEEDED]
+     * messages in state 1 at the same weight, each with a good checksum, and takes the middle value
+     * of each resistance field, since those flutter from message to message. With shoes or socks on
+     * the body is never measured; after [WEIGHT_ONLY] messages at one weight (about nine seconds,
+     * well past the longest run seen before state 1) the weight is taken alone, with resistance 0.
      */
     class Capture {
         private val a = ArrayList<Int>()
         private val b = ArrayList<Int>()
         private var raw = -1
+        private var sameWeight = 0
 
         /** How many settled messages have been gathered so far. */
         val gathered: Int get() = a.size
 
         fun feed(frame: ByteArray, nowMs: Long): WeighIn? {
             val live = live(frame) ?: return null
-            if (!live.checksumOk) return null
-            if (!live.settled || live.resistanceA == null || live.resistanceB == null || live.rawWeight == 0) {
-                a.clear(); b.clear(); raw = -1
-                return null
+            if (!live.checksumOk || live.rawWeight == 0) return null
+            if (live.rawWeight != raw) { a.clear(); b.clear(); raw = live.rawWeight; sameWeight = 0 }
+            sameWeight += 1
+            val measured = live.settled && (live.resistanceA ?: 0) > 0 && (live.resistanceB ?: 0) > 0
+            if (!measured) {
+                a.clear(); b.clear()
+                return if (sameWeight >= WEIGHT_ONLY) WeighIn(nowMs, live.weightKg, 0, 0, sameWeight, 0, 0) else null
             }
-            if (live.rawWeight != raw) { a.clear(); b.clear(); raw = live.rawWeight }
-            a.add(live.resistanceA); b.add(live.resistanceB)
+            a.add(live.resistanceA!!); b.add(live.resistanceB!!)
             if (a.size < NEEDED) return null
             return WeighIn(nowMs, live.weightKg, median(a), median(b), a.size, a.max() - a.min(), b.max() - b.min())
         }
 
         private fun median(v: List<Int>): Int = v.sorted().let { if (it.size % 2 == 1) it[it.size / 2] else (it[it.size / 2 - 1] + it[it.size / 2] + 1) / 2 }
 
-        companion object { const val NEEDED = 8 }
+        companion object {
+            const val NEEDED = 8
+            const val WEIGHT_ONLY = 45
+        }
     }
 
     fun encode(list: List<WeighIn>): String {
