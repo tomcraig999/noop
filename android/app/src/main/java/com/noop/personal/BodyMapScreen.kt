@@ -23,8 +23,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import com.noop.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -33,7 +40,6 @@ import com.noop.ui.NoopButtonKind
 import com.noop.ui.NoopCard
 import com.noop.ui.NoopType
 import com.noop.ui.Palette
-import kotlin.math.min
 
 /** The figures the body picture labels, already worded. A dash stands for one not known yet. */
 internal class BodyMapValues(estimate: ScaleBody.Estimate?, weightKg: Double?, otherBodyFatPct: Double?, tape: ScaleBody.Tape?) {
@@ -62,48 +68,69 @@ internal fun BodyMapCard(
     tape: ScaleBody.Tape?,
     profile: ScaleBody.Profile,
     trend: ScaleBody.Trend?,
+    beat: ScaleBody.Beat?,
 ) {
-    val colours = bodyColours()
     val values = remember(estimate, weightKg, otherBodyFatPct, tape) { BodyMapValues(estimate, weightKg, otherBodyFatPct, tape) }
     var back by remember { mutableStateOf(false) }
-    val prims = remember(back) { HumanFigure.standing(emptyList(), emptyList(), back) }
+    // The figure is a rendered picture made once and shipped with the app; nothing is fetched to show it.
+    val front = ImageBitmap.imageResource(R.drawable.body_front)
+    val behind = ImageBitmap.imageResource(R.drawable.body_back)
     val band = Palette.accent
+    val heart = Palette.zone5
+    var beatNanos by remember { mutableStateOf(0L) }
+    val bpm = beat?.bpm
+    LaunchedEffect(bpm != null) {
+        if (bpm == null) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { beatNanos = it - start }
+    }
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Your body", style = NoopType.headline, color = Palette.textPrimary)
             Row(Modifier.fillMaxWidth().height(MAP_HEIGHT.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Labels(values, left = true, Modifier.weight(1f).fillMaxHeight())
                 Canvas(
-                    Modifier.width(MAP_WIDTH.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(colours.panel)
+                    Modifier.width(MAP_WIDTH.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp))
                         .clickable(onClickLabel = "Turn the figure round") { back = !back },
                 ) {
-                    val box = HumanFigure.STANDING_BOX
-                    val bw = (box[2] - box[0]).toFloat()
-                    val bh = (box[3] - box[1]).toFloat()
-                    val s = min(size.width / bw, size.height / bh)
-                    val ox = (size.width - bw * s) / 2f
-                    val oy = (size.height - bh * s) / 2f
-                    translate(ox, oy) {
-                        scale(s, s, pivot = Offset.Zero) {
-                            translate(-box[0].toFloat(), -box[1].toFloat()) {
-                                prims(prims, colours)
-                                // The tape, drawn where it is held: round the waist and round the neck.
-                                if (tape != null) {
-                                    drawLine(band, Offset(69f, 166f), Offset(131f, 166f), 3.2f, StrokeCap.Round)
-                                    drawLine(band, Offset(91f, 64f), Offset(109f, 64f), 2.6f, StrokeCap.Round)
-                                }
-                            }
+                    val w = size.width
+                    val h = size.height
+                    drawImage(if (back) behind else front, dstSize = IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.High)
+                    // The tape, drawn where it is held: round the waist and round the neck.
+                    if (tape != null) {
+                        drawLine(band, Offset(w * ScaleBody.WAIST_LEFT.toFloat(), h * ScaleBody.WAIST_Y.toFloat()), Offset(w * ScaleBody.WAIST_RIGHT.toFloat(), h * ScaleBody.WAIST_Y.toFloat()), 3.dp.toPx(), StrokeCap.Round)
+                        drawLine(band, Offset(w * ScaleBody.NECK_LEFT.toFloat(), h * ScaleBody.NECK_Y.toFloat()), Offset(w * ScaleBody.NECK_RIGHT.toFloat(), h * ScaleBody.NECK_Y.toFloat()), 2.4.dp.toPx(), StrokeCap.Round)
+                    }
+                    if (beat != null && !back) {
+                        val centre = Offset(w * ScaleBody.HEART_X.toFloat(), h * ScaleBody.HEART_Y.toFloat())
+                        val pulse = ScaleBody.beatScale(ScaleBody.beatPhase(beatNanos, beat.bpm)).toFloat()
+                        val glow = 20.dp.toPx() * pulse
+                        drawCircle(Brush.radialGradient(listOf(heart.copy(alpha = 0.55f + 0.9f * (pulse - 1f)), heart.copy(alpha = 0f)), center = centre, radius = glow), glow, centre)
+                        val r = 8.5.dp.toPx() * pulse
+                        val shape = Path().apply {
+                            moveTo(centre.x, centre.y + r * 0.55f)
+                            cubicTo(centre.x - r * 1.1f, centre.y - r * 0.15f, centre.x - r * 0.45f, centre.y - r * 0.85f, centre.x, centre.y - r * 0.15f)
+                            cubicTo(centre.x + r * 0.45f, centre.y - r * 0.85f, centre.x + r * 1.1f, centre.y - r * 0.15f, centre.x, centre.y + r * 0.55f)
+                            close()
                         }
+                        drawPath(shape, heart)
                     }
                     for (c in ScaleBody.CALLOUTS) {
-                        val at = Offset(ox + (c.x.toFloat() - box[0].toFloat()) * s, oy + (c.y.toFloat() - box[1].toFloat()) * s)
-                        val edge = Offset(if (c.left) 0f else size.width, (c.row + 0.5f) / ScaleBody.CALLOUT_ROWS * size.height)
+                        val at = Offset(w * c.x.toFloat(), h * c.y.toFloat())
+                        val edge = Offset(if (c.left) 0f else w, (c.row + 0.5f) / ScaleBody.CALLOUT_ROWS * h)
                         drawLine(band.copy(alpha = 0.85f), at, edge, 1.4.dp.toPx(), StrokeCap.Round)
-                        drawCircle(colours.panel, 4.dp.toPx(), at)
+                        drawCircle(Palette.surfaceBase, 4.dp.toPx(), at)
                         drawCircle(band, 2.6.dp.toPx(), at)
                     }
                 }
                 Labels(values, left = false, Modifier.weight(1f).fillMaxHeight())
+            }
+            if (beat != null) {
+                Text(
+                    if (beat.live) "Heart rate ${beat.bpm}, live from the strap." else "The heart is beating at your resting rate of ${beat.bpm}; the strap is not sending a live reading.",
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
             }
             if (estimate != null) {
                 Text("BMI %.1f. Resting energy about %.0f kcal a day.".format(estimate.bmi, estimate.restingKcal), style = NoopType.subhead, color = Palette.textSecondary)

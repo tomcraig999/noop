@@ -306,13 +306,12 @@ class ScaleProtocolTest {
     }
 
     @Test fun everyLabelOnTheBodyPictureHasAPlaceAndAFigure() {
-        val box = HumanFigure.STANDING_BOX
         assertEquals(8, ScaleBody.CALLOUTS.map { it.key }.toSet().size)
         for (left in listOf(true, false)) assertEquals((0 until ScaleBody.CALLOUT_ROWS).toList(), ScaleBody.CALLOUTS.filter { it.left == left }.map { it.row }.sorted())
         for (c in ScaleBody.CALLOUTS) {
-            assertTrue(c.key, c.x in box[0]..box[2] && c.y in box[1]..box[3])
+            assertTrue(c.key, c.x in 0.0..1.0 && c.y in 0.0..1.0)
             // A label on the left points at the left half of the figure, and so on, so no line crosses the body.
-            assertTrue(c.key, if (c.left) c.x < 100 else c.x > 100)
+            assertTrue(c.key, if (c.left) c.x < 0.5 else c.x > 0.5)
         }
         val e = ScaleBody.estimate(weighIn(0L, 66.1, 501), man)!!
         val values = BodyMapValues(e, 66.1, null, ScaleBody.Tape(0L, 80.0, 38.0)).byKey
@@ -326,5 +325,26 @@ class ScaleProtocolTest {
         assertEquals("13.4%", bare.getValue("fat").second)
         assertEquals("–", bare.getValue("waist").second)
         assertEquals("–", bare.getValue("bone").second)
+    }
+
+    @Test fun theHeartBeatsAtTheLiveRateOrSaysItIsNotLive() {
+        assertEquals(ScaleBody.Beat(58, true), ScaleBody.beat(58, bonded = true, worn = true, restingBpm = 50))
+        // Not worn, not connected, or an impossible figure: the resting rate, marked as not live.
+        assertEquals(ScaleBody.Beat(50, false), ScaleBody.beat(58, bonded = true, worn = false, restingBpm = 50))
+        assertEquals(ScaleBody.Beat(50, false), ScaleBody.beat(58, bonded = false, worn = true, restingBpm = 50))
+        assertEquals(ScaleBody.Beat(50, false), ScaleBody.beat(12, bonded = true, worn = true, restingBpm = 50))
+        assertEquals(ScaleBody.Beat(50, false), ScaleBody.beat(null, bonded = true, worn = true, restingBpm = 50))
+        assertNull(ScaleBody.beat(null, bonded = false, worn = false, restingBpm = null))
+        // At 60 a minute one beat lasts a second.
+        assertEquals(0.0, ScaleBody.beatPhase(0L, 60), 1e-12)
+        assertEquals(0.25, ScaleBody.beatPhase(250_000_000L, 60), 1e-9)
+        assertEquals(0.25, ScaleBody.beatPhase(3_250_000_000L, 60), 1e-9)
+        assertEquals(0.5, ScaleBody.beatPhase(250_000_000L, 120), 1e-9)
+        // Biggest at the start of the beat, a smaller second squeeze, still in between, and no jump where one beat meets the next.
+        assertEquals(1.20, ScaleBody.beatScale(0.0), 0.005)
+        assertEquals(1.10, ScaleBody.beatScale(0.22), 0.005)
+        assertEquals(1.0, ScaleBody.beatScale(0.6), 0.001)
+        assertEquals(ScaleBody.beatScale(0.001), ScaleBody.beatScale(0.999), 1e-6)
+        assertTrue((0..100).all { ScaleBody.beatScale(it / 100.0) in 1.0..1.21 })
     }
 }

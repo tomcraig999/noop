@@ -85,6 +85,9 @@ fun BodyScreen(viewModel: AppViewModel) {
     val scaleStore = remember { ScaleStore(context) }
     var bodyVersion by remember { mutableIntStateOf(0) }
     val workouts by viewModel.workouts.collectAsState()
+    val liveBpm by viewModel.bpm.collectAsState()
+    val strap by viewModel.live.collectAsState()
+    val today by viewModel.today.collectAsState()
     val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { reload++ }
 
     LaunchedEffect(reload) {
@@ -121,6 +124,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                 tape = tape,
                 profile = profile,
                 trend = ScaleBody.trend(direct, profile, offset, System.currentTimeMillis(), conditionOf),
+                beat = ScaleBody.beat(liveBpm, strap.bonded, strap.worn, today?.restingHr),
             )
             WeighInCard(profile, offset, conditionOf, onSaved = { direct = scaleStore.weighIns() }, onOpenTest = { scaleTest = true })
             TapeCard(scaleStore, profile) { bodyVersion++ }

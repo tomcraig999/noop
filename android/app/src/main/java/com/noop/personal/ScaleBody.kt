@@ -255,20 +255,64 @@ object ScaleBody {
 
     // ── The body picture ──
 
-    /** One label on the body picture: which side it sits, which row, and the point on the figure its line runs to. */
+    /**
+     * One label on the body picture: which side it sits, which row, and the point on the figure its
+     * line runs to, as fractions of the picture's width and height (0, 0 is the top left).
+     */
     data class Callout(val key: String, val left: Boolean, val row: Int, val x: Double, val y: Double)
 
     const val CALLOUT_ROWS = 4
 
-    /** Points are in the standing figure's drawing space (see [HumanFigure.STANDING_BOX]). */
     val CALLOUTS = listOf(
-        Callout("neck", true, 0, 94.0, 64.0),
-        Callout("fat", true, 1, 86.0, 150.0),
-        Callout("muscle", true, 2, 80.0, 236.0),
-        Callout("bone", true, 3, 84.0, 345.0),
-        Callout("water", false, 0, 116.0, 96.0),
-        Callout("waist", false, 1, 130.0, 166.0),
-        Callout("fatFree", false, 2, 124.0, 240.0),
-        Callout("weight", false, 3, 119.0, 398.0),
+        Callout("neck", true, 0, 0.47, 0.185),
+        Callout("fat", true, 1, 0.44, 0.40),
+        Callout("muscle", true, 2, 0.40, 0.60),
+        Callout("bone", true, 3, 0.41, 0.80),
+        Callout("water", false, 0, 0.64, 0.30),
+        Callout("waist", false, 1, 0.60, 0.425),
+        Callout("fatFree", false, 2, 0.60, 0.60),
+        Callout("weight", false, 3, 0.60, 0.945),
     )
+
+    /** Where the heart sits on the front view, and where the tape goes: fractions of the picture, as above. */
+    const val HEART_X = 0.545
+    const val HEART_Y = 0.275
+    const val WAIST_Y = 0.425
+    const val WAIST_LEFT = 0.385
+    const val WAIST_RIGHT = 0.615
+    const val NECK_Y = 0.185
+    const val NECK_LEFT = 0.455
+    const val NECK_RIGHT = 0.545
+
+    /** The heart rate the picture's heart beats at, and whether it is the strap's reading at this moment. */
+    data class Beat(val bpm: Int, val live: Boolean)
+
+    /**
+     * The strap's live reading when it is connected, worn and plausible; otherwise the latest resting
+     * rate, marked as not live, so the picture never passes off a remembered figure as a live one.
+     */
+    fun beat(liveBpm: Int?, bonded: Boolean, worn: Boolean, restingBpm: Int?): Beat? = when {
+        liveBpm != null && bonded && worn && liveBpm in 30..230 -> Beat(liveBpm, true)
+        restingBpm != null && restingBpm in 30..120 -> Beat(restingBpm, false)
+        else -> null
+    }
+
+    /** How far through the current beat the heart is, 0 to 1, [elapsedNanos] after it started beating at [bpm]. */
+    fun beatPhase(elapsedNanos: Long, bpm: Int): Double {
+        val beatNanos = 60_000_000_000.0 / bpm.coerceIn(30, 230)
+        return (elapsedNanos % beatNanos) / beatNanos
+    }
+
+    /**
+     * The heart's size through one beat, 1 at rest: a strong squeeze at the start and a smaller one
+     * close behind, the two sounds of a heartbeat, then still until the next.
+     */
+    fun beatScale(phase: Double): Double {
+        fun bump(at: Double, width: Double): Double {
+            // The distance round the beat, so the squeeze at the very start also shows just before it.
+            val d = minOf(kotlin.math.abs(phase - at), 1 - kotlin.math.abs(phase - at))
+            return kotlin.math.exp(-(d / width) * (d / width))
+        }
+        return 1.0 + 0.20 * bump(0.0, 0.07) + 0.10 * bump(0.22, 0.06)
+    }
 }
