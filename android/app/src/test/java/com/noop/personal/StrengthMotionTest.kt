@@ -215,12 +215,27 @@ class StrengthMotionTest {
     }
 
     @Test fun everyFilmBelongsToAnExerciseWithAMovementAndItsFileIsThere() {
-        assertEquals(setOf("One-Arm_Kettlebell_Swings", "Pushups"), ExerciseVideos.BY_EXERCISE.keys)
+        assertEquals(setOf("One-Arm_Kettlebell_Swings", "Pushups", "Bodyweight_Walking_Lunge", "Goblet_Squat", "Bodyweight_Squat", "Dumbbell_Squat", "Split_Squat_with_Dumbbells"), ExerciseVideos.BY_EXERCISE.keys)
         for ((id, clip) in ExerciseVideos.BY_EXERCISE) {
             assertTrue("$id has no movement", motions.containsKey(id))
             val found = listOf("src/main/res/raw/${clip.file}", "app/src/main/res/raw/${clip.file}").map { File(it) }.firstOrNull { it.exists() }
             assertTrue("${clip.file} is missing", found != null && found.length() > 50_000)
             assertTrue(id, clip.aspect in 0.3f..3f)
+            // The track must take the stage list through the whole movement: first stage and last stage both get lit.
+            assertTrue("$id track", clip.track.length >= 16 && clip.track.all { it in '0'..'9' })
+            val lit = (0 until 200).map { motions.getValue(id).stageAt(clip.progressAt(it / 200.0)) }.toSet()
+            assertEquals("$id lights every stage", motions.getValue(id).stages.indices.toSet(), lit)
         }
+    }
+
+    @Test fun aFilmsProgressFollowsItsTrackAndWrapsAtTheLoop() {
+        val clip = ExerciseVideos.Clip(0, "x.mp4", 1f, "0909")
+        assertEquals(0.0, clip.progressAt(0.0), 1e-9)
+        assertEquals(1.0, clip.progressAt(0.25), 1e-9)
+        assertEquals(0.5, clip.progressAt(0.125), 1e-9)
+        // The last slice runs back towards the first, and a whole number of loops lands on the same place.
+        assertEquals(0.5, clip.progressAt(0.875), 1e-9)
+        assertEquals(clip.progressAt(0.3), clip.progressAt(2.3), 1e-9)
+        assertEquals(0.0, ExerciseVideos.Clip(0, "x.mp4", 1f, "").progressAt(0.4), 1e-9)
     }
 }

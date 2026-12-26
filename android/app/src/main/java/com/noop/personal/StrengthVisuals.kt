@@ -226,21 +226,7 @@ private fun MovingFigure(exercise: Exercise, motion: Motion, colours: BodyColour
         }
     }
     val stages: @Composable (Modifier) -> Unit = { modifier ->
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            motion.stages.forEachIndexed { i, s ->
-                val on = i == stage
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(22.dp).clip(CircleShape).background(if (on) colours.main else colours.off), contentAlignment = Alignment.Center) {
-                        Text("${i + 1}", style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold), color = if (on) colours.ink else Palette.textSecondary)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(s.title, style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = if (on) Palette.textPrimary else Palette.textTertiary)
-                        Text(s.text, style = NoopType.caption, color = if (on) Palette.textSecondary else Palette.textTertiary)
-                    }
-                }
-            }
-            Text(if (paused) "Paused. Tap the figure to play." else "Tap the figure to pause.", style = NoopType.caption, color = Palette.textTertiary)
-        }
+        MotionStages(motion, stage, colours, if (paused) "Paused. Tap the figure to play." else "Tap the figure to pause.", modifier)
     }
     // A movement lying along the floor gets the full width; an upright one sits beside its stages.
     if (wide) {
@@ -253,6 +239,26 @@ private fun MovingFigure(exercise: Exercise, motion: Motion, colours: BodyColour
             figure(Modifier.width(150.dp).height(260.dp))
             stages(Modifier.weight(1f))
         }
+    }
+}
+
+/** The movement's numbered stages with the current one lit. The drawn figure and the film both use it, so they read the same. */
+@Composable
+internal fun MotionStages(motion: Motion, stage: Int, colours: BodyColours, hint: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        motion.stages.forEachIndexed { i, s ->
+            val on = i == stage
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(22.dp).clip(CircleShape).background(if (on) colours.main else colours.off), contentAlignment = Alignment.Center) {
+                    Text("${i + 1}", style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold), color = if (on) colours.ink else Palette.textSecondary)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(s.title, style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = if (on) Palette.textPrimary else Palette.textTertiary)
+                    Text(s.text, style = NoopType.caption, color = if (on) Palette.textSecondary else Palette.textTertiary)
+                }
+            }
+        }
+        Text(hint, style = NoopType.caption, color = Palette.textTertiary)
     }
 }
 

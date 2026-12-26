@@ -14,24 +14,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.noop.R
-import com.noop.ui.NoopType
-import com.noop.ui.Palette
 
 /**
  * Short looping clips of the rendered figure doing an exercise, for the exercises that have one.
@@ -40,12 +39,32 @@ import com.noop.ui.Palette
  * a clip keeps the drawn moving figure.
  */
 object ExerciseVideos {
-    /** One clip: its raw resource, its file name (so a test can check it is there) and its shape as width over height. */
-    class Clip(val resource: Int, val file: String, val aspect: Float)
+    /**
+     * One clip: its raw resource, its file name (so a test can check it is there), its shape as width
+     * over height, and where the figure is in the repetition through the clip. The track is one digit
+     * per equal slice of the clip, 0 at the movement's start position and 9 at its far end, measured
+     * from the clip's own frames, so the stage list beside the film follows what the film shows.
+     */
+    class Clip(val resource: Int, val file: String, val aspect: Float, val track: String) {
+        /** The movement's progress, 0 to 1, at [fraction] of the way through the clip; the clip loops, so the track wraps. */
+        fun progressAt(fraction: Double): Double {
+            if (track.isEmpty()) return 0.0
+            val at = ((fraction % 1.0) + 1.0) % 1.0 * track.length
+            val i = at.toInt().coerceIn(0, track.length - 1)
+            val a = (track[i] - '0') / 9.0
+            val b = (track[(i + 1) % track.length] - '0') / 9.0
+            return a + (b - a) * (at - i)
+        }
+    }
 
     val BY_EXERCISE: Map<String, Clip> = mapOf(
-        "One-Arm_Kettlebell_Swings" to Clip(R.raw.move_kettlebell_swing, "move_kettlebell_swing.mp4", 498f / 874f),
-        "Pushups" to Clip(R.raw.move_pushup, "move_pushup.mp4", 800f / 400f),
+        "One-Arm_Kettlebell_Swings" to Clip(R.raw.move_kettlebell_swing, "move_kettlebell_swing.mp4", 498f / 874f, "0001245678999999999999999999999988765321"),
+        "Pushups" to Clip(R.raw.move_pushup, "move_pushup.mp4", 800f / 400f, "0113456789999875321000000123467889876521"),
+        "Bodyweight_Walking_Lunge" to Clip(R.raw.move_walking_lunge, "move_walking_lunge.mp4", 560f / 630f, "1111223567899998753000135678888875321001"),
+        "Goblet_Squat" to Clip(R.raw.move_goblet_squat, "move_goblet_squat.mp4", 440f / 866f, "7754210000013568999987531000123578887777"),
+        "Bodyweight_Squat" to Clip(R.raw.move_bodyweight_squat, "move_bodyweight_squat.mp4", 440f / 866f, "8876410000012457899987542111112346789998"),
+        "Dumbbell_Squat" to Clip(R.raw.move_dumbbell_squat, "move_dumbbell_squat.mp4", 480f / 848f, "8876421000012457899997631000123467899998"),
+        "Split_Squat_with_Dumbbells" to Clip(R.raw.move_split_squat, "move_split_squat.mp4", 520f / 700f, "7653210000124689998754211111245789999887"),
     )
 }
 
@@ -58,6 +77,20 @@ fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
     DisposableEffect(clip) {
         onDispose { holder[0]?.release(); holder[0] = null }
     }
+    // Where the film is, read from the player on every frame, so the lit stage is the one on screen.
+    var fraction by remember(clip) { mutableFloatStateOf(0f) }
+    LaunchedEffect(clip) {
+        while (true) withFrameNanos {
+            holder[0]?.let { player ->
+                runCatching {
+                    val length = player.duration
+                    if (length > 0) fraction = player.currentPosition.toFloat() / length
+                }
+            }
+        }
+    }
+    val stage = motion.stageAt(film.progressAt(fraction.toDouble()))
+    val colours = bodyColours()
     val player: @Composable (Modifier) -> Unit = { shape ->
         // Keyed on the clip, so moving to another exercise builds a fresh player and does not keep showing the last film.
         key(clip) {
@@ -100,15 +133,7 @@ fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
         }
     }
     val stages: @Composable (Modifier) -> Unit = { side ->
-        Column(side, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (s in motion.stages) {
-                Column {
-                    Text(s.title, style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
-                    Text(s.text, style = NoopType.caption, color = Palette.textSecondary)
-                }
-            }
-            Text(if (paused) "Paused. Tap the film to play." else "Tap the film to pause.", style = NoopType.caption, color = Palette.textTertiary)
-        }
+        MotionStages(motion, stage, colours, if (paused) "Paused. Tap the film to play." else "Tap the film to pause.", side)
     }
     // A movement lying along the floor gets the full width with its stages underneath; an upright one sits beside them.
     if (film.aspect > 1.2f) {
@@ -118,7 +143,9 @@ fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            player(Modifier.width(150.dp).height((150f / film.aspect).dp))
+            // Upright films share one height budget; a squarer one is allowed to be wider, up to a limit.
+            val wide = (263f * film.aspect).coerceAtMost(190f)
+            player(Modifier.width(wide.dp).height((wide / film.aspect).dp))
             Column(Modifier.weight(1f)) { stages(Modifier.fillMaxWidth()) }
         }
     }
