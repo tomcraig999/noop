@@ -45,24 +45,25 @@ class ScaleStore(context: Context) {
         get() = prefs.getInt("protocolByte", -1).takeIf { it >= 0 }
         set(value) = prefs.edit().putInt("protocolByte", value ?: -1).apply()
 
-    /** The tuning last worked out against the Renpho app, in percentage points of body fat. */
-    var tuning: Double?
-        get() = if (prefs.contains("tuning")) prefs.getFloat("tuning", 0f).toDouble() else null
-        set(value) = prefs.edit().apply { if (value == null) remove("tuning") else putFloat("tuning", value.toFloat()) }.apply()
-
-    /** Renpho body-fat figures typed in by hand, keyed by the time of the weigh-in they belong to. */
-    fun typed(): Map<Long, Double> = try {
-        org.json.JSONObject(prefs.getString("typed", "{}") ?: "{}").let { o -> o.keys().asSequence().associate { it.toLong() to o.getDouble(it) } }
+    /** Tape measurements, oldest first. */
+    fun tapes(): List<ScaleBody.Tape> = try {
+        org.json.JSONArray(prefs.getString("tapes", "[]") ?: "[]").let { a ->
+            (0 until a.length()).map { a.getJSONObject(it).let { o -> ScaleBody.Tape(o.getLong("t"), o.getDouble("waist"), o.getDouble("neck"), if (o.has("hip")) o.getDouble("hip") else null) } }
+        }
     } catch (_: Exception) {
-        emptyMap()
+        emptyList()
     }
 
-    fun type(atMs: Long, bodyFatPct: Double) {
-        val o = org.json.JSONObject()
-        for ((t, v) in typed()) o.put(t.toString(), v)
-        o.put(atMs.toString(), bodyFatPct)
-        prefs.edit().putString("typed", o.toString()).apply()
+    fun addTape(tape: ScaleBody.Tape) {
+        val a = org.json.JSONArray()
+        for (t in (tapes() + tape).takeLast(500)) a.put(org.json.JSONObject().put("t", t.atMs).put("waist", t.waistCm).put("neck", t.neckCm).apply { t.hipCm?.let { put("hip", it) } })
+        prefs.edit().putString("tapes", a.toString()).apply()
     }
+
+    /** The one DEXA figure the scale's body fat is brought into line with, if any. */
+    var scan: ScaleBody.Scan?
+        get() = if (prefs.contains("scanPct")) ScaleBody.Scan(prefs.getLong("scanAt", 0L), prefs.getFloat("scanPct", 0f).toDouble()) else null
+        set(value) = prefs.edit().apply { if (value == null) { remove("scanPct"); remove("scanAt") } else { putLong("scanAt", value.atMs); putFloat("scanPct", value.bodyFatPct.toFloat()) } }.apply()
 
     fun weighIns(): List<ScaleProtocol.WeighIn> = ScaleProtocol.decode(prefs.getString("weighIns", null))
 
@@ -80,7 +81,13 @@ private enum class WeighStage { IDLE, LISTENING, CONNECTED, SAVED, NOTHING_HEARD
  * save it, let go of the scale. [onSaved] is called once a weigh-in is stored.
  */
 @Composable
-internal fun WeighInCard(readings: List<BodyReading>, profile: ScaleBody.Profile, onSaved: () -> Unit, onOpenTest: () -> Unit) {
+internal fun WeighInCard(
+    profile: ScaleBody.Profile,
+    offset: Double?,
+    conditionOf: (ScaleProtocol.WeighIn) -> ScaleBody.Condition,
+    onSaved: () -> Unit,
+    onOpenTest: () -> Unit,
+) {
     val context = LocalContext.current
     val store = remember { ScaleStore(context) }
     val probe = remember { ScaleProbe(context.applicationContext) }
@@ -144,55 +151,22 @@ internal fun WeighInCard(readings: List<BodyReading>, profile: ScaleBody.Profile
                 WeighStage.LISTENING, WeighStage.CONNECTED -> NoopButton("Cancel", kind = NoopButtonKind.Secondary, fullWidth = true) { probe.close(); stage = WeighStage.IDLE }
                 else -> NoopButton(if (stage == WeighStage.SAVED) "Weigh in again" else "Weigh in", fullWidth = true, onClick = start)
             }
-            var typed by remember { mutableStateOf(store.typed()) }
-            var entry by remember { mutableStateOf("") }
-            val pairs = ScaleBody.pairs(history, readings, typed)
-            val fresh = ScaleBody.offset(pairs, profile)
-            if (fresh != null && fresh.toFloat() != store.tuning?.toFloat()) store.tuning = fresh
-            val tuning = fresh ?: store.tuning
             val recent = history.takeLast(5).reversed()
             if (recent.isNotEmpty()) {
                 HorizontalDivider(color = Palette.hairlineStrong)
                 Text("Read from the scale", style = NoopType.caption, color = Palette.textTertiary)
                 for (w in recent) {
-                    val e = ScaleBody.estimate(w, profile, tuning)
+                    val e = ScaleBody.estimate(w, profile, offset)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(w.atMs)), style = NoopType.subhead, color = Palette.textSecondary, modifier = Modifier.weight(1f))
                         Text("%.2f kg".format(w.weightKg), style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
                         Text(if (e != null) "%.1f%% fat".format(e.bodyFatPct) else "weight only", style = NoopType.subhead, color = Palette.textSecondary)
                     }
-                    if (e != null) {
-                        Text(
-                            "Fat-free %.2f kg, muscle %.2f kg, bone %.2f kg, skeletal muscle %.1f%%, water %.1f%%, protein %.1f%%, fat under the skin %.1f%%, resting %.0f kcal, BMI %.1f. Resistance %d / %d.".format(
-                                e.fatFreeKg, e.muscleKg, e.boneKg, e.skeletalMusclePct, e.waterPct, e.proteinPct, e.subcutaneousFatPct, e.restingKcal, e.bmi, w.resistanceA, w.resistanceB,
-                            ),
-                            style = NoopType.caption,
-                            color = Palette.textTertiary,
-                        )
-                    }
-                }
-                val who = when (profile.sex) { "male" -> "male"; "female" -> "female"; else -> "the mean of the male and female formulas" }
-                Text(
-                    "Body fat is an estimate from the scale's resistance by a published formula, using height %.0f cm and %s from your profile. ".format(profile.heightCm, who) +
-                        if (tuning != null) "It is tuned to weigh-ins also taken in the Renpho app (%+.1f points%s).".format(tuning, if (pairs.isEmpty()) "" else ", from ${pairs.size}")
-                        else "It is not tuned yet: weigh in with the Renpho app, then straight away here, and it will be brought into line with Renpho's figure.",
-                    style = NoopType.caption,
-                    color = Palette.textTertiary,
-                )
-                val last = history.lastOrNull()
-                if (last != null && ScaleBody.usable(last) && pairs.none { it.weighIn.atMs == last.atMs }) {
-                    OutlinedTextField(
-                        value = entry,
-                        onValueChange = { entry = it },
-                        label = { Text("Renpho's body fat % for the last weigh-in") },
-                        singleLine = true,
-                        colors = personalFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(
+                        conditionOf(w).label.replaceFirstChar { it.uppercase() } + if (e != null) ". Resistance ${w.resistanceA}." else ".",
+                        style = NoopType.caption,
+                        color = Palette.textTertiary,
                     )
-                    val pct = entry.replace(',', '.').toDoubleOrNull()?.takeIf { it in 3.0..60.0 }
-                    NoopButton("Tune to this figure", kind = NoopButtonKind.Secondary, fullWidth = true, enabled = pct != null) {
-                        pct?.let { store.type(last.atMs, it); typed = store.typed(); entry = ""; onSaved() }
-                    }
                 }
                 Text(
                     "Remove the last one",

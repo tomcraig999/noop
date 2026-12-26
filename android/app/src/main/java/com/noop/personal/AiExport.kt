@@ -414,11 +414,13 @@ object AiExporter {
                 direct[java.time.Instant.ofEpochMilli(w.atMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()] = w.weightKg
             }
             for ((day, kg) in direct) weights.putIfAbsent(day, kg)
-            // Body fat worked out from the scale's resistance, for days no other app gave one, with the
-            // tuning the Body screen last worked out, so the export and the screen give the same figure.
+            // Body fat worked out from the scale's resistance, for days no other app gave one: the same
+            // figure the Body screen shows, DEXA correction included.
+            val scaleStore = ScaleStore(context)
             val profile = com.noop.ui.ProfileStore.from(context).let { ScaleBody.Profile(it.heightCm, it.sex) }
-            for (w in ScaleStore(context).weighIns()) {
-                val e = ScaleBody.estimate(w, profile, ScaleStore(context).tuning) ?: continue
+            val scaleOffset = ScaleBody.scanOffset(scaleStore.scan, scaleStore.weighIns(), profile)
+            for (w in scaleStore.weighIns()) {
+                val e = ScaleBody.estimate(w, profile, scaleOffset) ?: continue
                 fat.putIfAbsent(java.time.Instant.ofEpochMilli(w.atMs).atZone(ZoneId.systemDefault()).toLocalDate().toString(), e.bodyFatPct)
             }
             (weights.keys + fat.keys).toSortedSet().map { BodyDay(it, weights[it], fat[it]) }

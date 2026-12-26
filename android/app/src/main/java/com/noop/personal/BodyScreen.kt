@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +76,15 @@ fun BodyScreen(viewModel: AppViewModel) {
     var reload by remember { mutableIntStateOf(0) }
     var scaleTest by remember { mutableStateOf(false) }
     var direct by remember { mutableStateOf(ScaleStore(context).weighIns()) }
-    val profile = remember { com.noop.ui.ProfileStore.from(context).let { ScaleBody.Profile(it.heightCm, it.sex) } }
+    val profile = remember {
+        com.noop.ui.ProfileStore.from(context).let { p ->
+            val age = java.time.Period.between(Instant.ofEpochMilli(p.dateOfBirthMillis).atZone(ZoneId.systemDefault()).toLocalDate(), java.time.LocalDate.now()).years
+            ScaleBody.Profile(p.heightCm, p.sex, age.takeIf { it in 10..110 })
+        }
+    }
+    val scaleStore = remember { ScaleStore(context) }
+    var bodyVersion by remember { mutableIntStateOf(0) }
+    val workouts by viewModel.workouts.collectAsState()
     val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { reload++ }
 
     LaunchedEffect(reload) {
@@ -95,6 +104,26 @@ fun BodyScreen(viewModel: AppViewModel) {
             }
             val now = System.currentTimeMillis()
             val diagnosis = BodyLogic.diagnose(s.access, s.readings, now)
+            // Read again whenever a tape measurement or a scan figure is saved.
+            val tape = remember(bodyVersion) { scaleStore.tapes().lastOrNull() }
+            val offset = remember(bodyVersion, direct) { ScaleBody.scanOffset(scaleStore.scan, direct, profile) }
+            val zone = remember { ZoneId.systemDefault() }
+            val ends = remember(workouts) { workouts.map { it.endTs * 1000L } }
+            val conditionOf = { w: ScaleProtocol.WeighIn -> ScaleBody.condition(w.atMs, zone, ends) }
+            val all = ScaleBody.withDirect(s.readings, direct, profile, offset)
+            val newest = direct.lastOrNull()
+            val latestWeight = all.filter { it.kind == BodyKind.WEIGHT }.maxByOrNull { it.atMs }
+            BodyMapCard(
+                // Body figures belong to the newest weigh-in only if that weigh-in is also the newest weight on record.
+                estimate = newest?.takeIf { latestWeight == null || it.atMs >= latestWeight.atMs }?.let { ScaleBody.estimate(it, profile, offset) },
+                weightKg = latestWeight?.value,
+                otherBodyFatPct = all.filter { it.kind == BodyKind.BODY_FAT }.maxByOrNull { it.atMs }?.value,
+                tape = tape,
+                profile = profile,
+                trend = ScaleBody.trend(direct, profile, offset, System.currentTimeMillis(), conditionOf),
+            )
+            WeighInCard(profile, offset, conditionOf, onSaved = { direct = scaleStore.weighIns() }, onOpenTest = { scaleTest = true })
+            TapeCard(scaleStore, profile) { bodyVersion++ }
             NoopCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -113,7 +142,6 @@ fun BodyScreen(viewModel: AppViewModel) {
                 }
             }
             AccessCard(s) { permissionLauncher.launch(EXTRA_PERMISSIONS) }
-            WeighInCard(s.readings, profile, onSaved = { direct = ScaleStore(context).weighIns() }, onOpenTest = { scaleTest = true })
             s.steps?.let { check ->
                 val steps = BodyLogic.diagnoseSteps(check, now)
                 NoopCard {
@@ -134,7 +162,6 @@ fun BodyScreen(viewModel: AppViewModel) {
                     }
                 }
             }
-            val all = ScaleBody.withDirect(s.readings, direct, profile, ScaleStore(context).tuning, ScaleStore(context).typed())
             if (all.isNotEmpty()) {
                 LatestCard(all)
                 HistoryCard(all)

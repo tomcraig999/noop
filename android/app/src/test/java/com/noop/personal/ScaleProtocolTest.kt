@@ -180,103 +180,151 @@ class ScaleProtocolTest {
         assertEquals(0, zero.feed(h("10 0b ff 1a 40 01 00 00 00 00 75"), 1L)!!.resistanceB)
     }
 
-    @Test fun bodyFatByThePublishedFormula() {
-        val w = ScaleProtocol.WeighIn(0L, 65.5, 500, 500, 8, 0, 0)
-        val man = ScaleBody.Profile(173.0, "male")
-        // 173^2 / 500 = 59.858; -10.68 + 0.65 x 59.858 + 0.26 x 65.5 + 0.02 x 500 = 55.2577 kg fat-free.
-        assertEquals(55.2577, ScaleBody.fatFreeKg(65.5, 173.0, 500, "male"), 1e-4)
-        assertEquals(15.637, ScaleBody.untunedBodyFatPct(w, man)!!, 1e-3)
-        // -9.53 + 0.69 x 59.858 + 0.17 x 65.5 + 10 = 52.907
-        assertEquals(52.907, ScaleBody.fatFreeKg(65.5, 173.0, 500, "female"), 1e-3)
-        assertEquals((55.2577 + 52.907) / 2, ScaleBody.fatFreeKg(65.5, 173.0, 500, "nonbinary"), 1e-3)
-        val e = ScaleBody.estimate(w, man, null)!!
-        assertEquals(15.637, e.bodyFatPct, 1e-3)
-        assertEquals(55.2577, e.fatFreeKg, 1e-3)
-        assertEquals(65.5 - 55.2577, e.fatKg, 1e-3)
-        assertEquals(55.2577 * 0.722, e.waterKg, 1e-3)
-        assertEquals(370 + 21.6 * 55.2577, e.restingKcal, 1e-2)
-        assertEquals(21.885, e.bmi, 1e-3)
-        // More resistance means less fat-free mass and more fat: the figure follows the measurement.
-        assertTrue(ScaleBody.untunedBodyFatPct(w.copy(resistanceA = 600), man)!! > 15.637)
-        assertTrue(ScaleBody.untunedBodyFatPct(w.copy(resistanceA = 420), man)!! < 15.637)
-        assertNull(ScaleBody.estimate(w.copy(resistanceA = 0), man, null))
-        assertNull(ScaleBody.estimate(w.copy(resistanceA = 5000), man, null))
+    private val man = ScaleBody.Profile(173.0, "male", 48)
+    private fun weighIn(atMs: Long, kg: Double, r: Int) = ScaleProtocol.WeighIn(atMs, kg, r, r, 8, 0, 0)
+
+    @Test fun bodyFiguresByThePublishedFormulas() {
+        val w = weighIn(0L, 66.1, 501)
+        // Sun 2003: -10.68 + 0.65 x 173^2/501 + 0.26 x 66.1 + 0.02 x 501 = 55.356 kg fat-free, so 16.25% fat.
+        assertEquals(55.356, ScaleBody.fatFreeKg(66.1, 173.0, 501, "male"), 1e-3)
+        val e = ScaleBody.estimate(w, man)!!
+        assertEquals(16.254, e.bodyFatPct, 1e-3)
+        assertEquals(e.bodyFatPct, e.formulaBodyFatPct, 1e-12)
+        assertEquals(55.356, e.fatFreeKg, 1e-3)
+        assertEquals(66.1 - 55.356, e.fatKg, 1e-3)
+        assertEquals(40.410, e.waterKg, 1e-3)
+        assertEquals(40.410 / 66.1 * 100, e.waterPct, 1e-2)
+        assertEquals(2.768, e.boneKg, 1e-3)
+        // Janssen 2000: 0.401 x 173^2/501 + 3.825 - 0.071 x 48 + 5.102 = 29.474 kg.
+        assertEquals(29.474, e.skeletalMuscleKg!!, 1e-3)
+        assertEquals(25.649, ScaleBody.skeletalMuscleKg(173.0, 501, "female", 48), 1e-3)
+        assertEquals(1565.69, e.restingKcal, 1e-2)
+        assertEquals(22.086, e.bmi, 1e-3)
+        assertNull(ScaleBody.estimate(w, ScaleBody.Profile(173.0, "male"))!!.skeletalMuscleKg)
+        // The figure follows the measurement: more resistance, more fat.
+        assertTrue(ScaleBody.formulaBodyFatPct(weighIn(0L, 66.1, 600), man)!! > 16.254)
+        assertTrue(ScaleBody.formulaBodyFatPct(weighIn(0L, 66.1, 420), man)!! < 16.254)
+        assertNull(ScaleBody.estimate(weighIn(0L, 66.1, 0), man))
+        assertNull(ScaleBody.estimate(weighIn(0L, 66.1, 5000), man))
+        assertTrue(ScaleBody.fatFreeKg(66.1, 173.0, 501, "nonbinary") in ScaleBody.fatFreeKg(66.1, 173.0, 501, "female")..55.356)
     }
 
-    @Test fun tuningComesFromWeighInsAlsoTakenInRenpho() {
-        val man = ScaleBody.Profile(173.0, "male")
-        val minute = 60_000L
-        val here = ScaleProtocol.WeighIn(100 * minute, 65.5, 500, 500, 8, 0, 0)
-        val renphoWeight = BodyReading(BodyKind.WEIGHT, 96 * minute, 65.5, "com.qingniu.renpho")
-        val renphoFat = BodyReading(BodyKind.BODY_FAT, 96 * minute, 13.4, "com.qingniu.renpho")
-        val pairs = ScaleBody.pairs(listOf(here), listOf(renphoWeight, renphoFat))
-        assertEquals(1, pairs.size)
-        val offset = ScaleBody.offset(pairs, man)!!
-        assertEquals(13.4 - 15.637, offset, 1e-3)
-        assertEquals(13.4, ScaleBody.estimate(here, man, offset)!!.bodyFatPct, 1e-3)
-        assertEquals(15.637, ScaleBody.estimate(here, man, offset)!!.untunedBodyFatPct, 1e-3)
-        // Not a pair: too far apart, a different weight, a weigh-in without the body measured, or this app's own estimate.
-        assertTrue(ScaleBody.pairs(listOf(here.copy(atMs = 200 * minute)), listOf(renphoWeight, renphoFat)).isEmpty())
-        assertTrue(ScaleBody.pairs(listOf(here.copy(weightKg = 66.4)), listOf(renphoWeight, renphoFat)).isEmpty())
-        assertTrue(ScaleBody.pairs(listOf(here.copy(resistanceA = 0)), listOf(renphoWeight, renphoFat)).isEmpty())
-        assertTrue(ScaleBody.pairs(listOf(here), listOf(renphoFat.copy(source = ScaleBody.ESTIMATE_SOURCE))).isEmpty())
-        assertNull(ScaleBody.offset(emptyList(), man))
+    @Test fun tapeMeasureGivesBodyFatAndTheWaistRatio() {
+        // US Navy, men: 495 / (1.0324 - 0.19077 log10(80 - 38) + 0.15456 log10(173)) - 450 = 13.20.
+        val tape = ScaleBody.Tape(0L, 80.0, 38.0)
+        assertEquals(13.203, ScaleBody.navyBodyFatPct(tape, man)!!, 1e-3)
+        assertEquals(0.4624, ScaleBody.waistToHeight(tape, man)!!, 1e-4)
+        // Women: 495 / (1.29579 - 0.35004 log10(70 + 95 - 32) + 0.221 log10(165)) - 450 = 24.86, and the hips are needed.
+        val woman = ScaleBody.Profile(165.0, "female", 40)
+        assertEquals(24.856, ScaleBody.navyBodyFatPct(ScaleBody.Tape(0L, 70.0, 32.0, 95.0), woman)!!, 1e-3)
+        assertNull(ScaleBody.navyBodyFatPct(ScaleBody.Tape(0L, 70.0, 32.0), woman))
+        assertNull(ScaleBody.navyBodyFatPct(ScaleBody.Tape(0L, 38.0, 38.0), man))
+        // A bigger waist reads as more fat.
+        assertTrue(ScaleBody.navyBodyFatPct(ScaleBody.Tape(0L, 90.0, 38.0), man)!! > 13.203)
+        assertEquals(ScaleBody.WaistBand.LOW, ScaleBody.waistBand(0.39))
+        assertEquals(ScaleBody.WaistBand.HEALTHY, ScaleBody.waistBand(0.4624))
+        assertEquals(ScaleBody.WaistBand.RAISED, ScaleBody.waistBand(0.5))
+        assertEquals(ScaleBody.WaistBand.HIGH, ScaleBody.waistBand(0.6))
     }
 
-    @Test fun bodyScreenGetsEstimatesExceptWhereRenphoAlreadyGaveThem() {
-        val man = ScaleBody.Profile(173.0, "male")
+    @Test fun aScanMovesTheScalesBodyFatToAgreeWithIt() {
+        val day = 86_400_000L
+        val near = weighIn(100 * day, 66.1, 501)
+        val far = weighIn(10 * day, 66.1, 501)
+        val scan = ScaleBody.Scan(102 * day, 14.0)
+        val offset = ScaleBody.scanOffset(scan, listOf(far, near), man)!!
+        assertEquals(14.0 - 16.254, offset, 1e-3)
+        val e = ScaleBody.estimate(near, man, offset)!!
+        assertEquals(14.0, e.bodyFatPct, 1e-9)
+        assertEquals(16.254, e.formulaBodyFatPct, 1e-3)
+        assertEquals(66.1 * 0.86, e.fatFreeKg, 1e-9)
+        assertNull(ScaleBody.scanOffset(null, listOf(near), man))
+        assertNull(ScaleBody.scanOffset(scan, listOf(far), man))
+        assertNull(ScaleBody.scanOffset(scan, listOf(weighIn(100 * day, 66.1, 0)), man))
+    }
+
+    @Test fun weighInsAreSortedByTheirCircumstances() {
+        val zone = java.time.ZoneId.of("UTC")
+        val hour = 3_600_000L
+        val eight = 8 * hour
+        assertEquals(ScaleBody.Condition.MORNING, ScaleBody.condition(eight, zone, emptyList()))
+        assertEquals(ScaleBody.Condition.MORNING_AFTER_EXERCISE, ScaleBody.condition(eight, zone, listOf(eight - hour)))
+        assertEquals(ScaleBody.Condition.MORNING, ScaleBody.condition(eight, zone, listOf(eight - 4 * hour)))
+        // A workout that ends after the weigh-in does not count.
+        assertEquals(ScaleBody.Condition.MORNING, ScaleBody.condition(eight, zone, listOf(eight + hour)))
+        assertEquals(ScaleBody.Condition.AFTER_EXERCISE, ScaleBody.condition(20 * hour, zone, listOf(19 * hour)))
+        assertEquals(ScaleBody.Condition.OTHER, ScaleBody.condition(20 * hour, zone, emptyList()))
+        assertEquals(ScaleBody.Condition.OTHER, ScaleBody.condition(11 * hour, zone, emptyList()))
+    }
+
+    @Test fun trendComparesLikeWithLike() {
+        val day = 86_400_000L
+        val now = 100 * day
+        val mornings = setOf(99L, 97L, 95L, 70L, 68L)
+        val list = listOf(
+            weighIn(68 * day, 67.0, 510), weighIn(70 * day, 67.4, 512),
+            weighIn(95 * day, 66.3, 500), weighIn(97 * day, 66.1, 501), weighIn(99 * day, 65.9, 503),
+            // Evenings: heavier, and never mixed into the morning trend.
+            weighIn(96 * day, 67.9, 480), weighIn(98 * day, 68.1, 478),
+        )
+        val conditionOf = { w: ScaleProtocol.WeighIn -> if (w.atMs / day in mornings) ScaleBody.Condition.MORNING_AFTER_EXERCISE else ScaleBody.Condition.OTHER }
+        val t = ScaleBody.trend(list, man, null, now, conditionOf)!!
+        assertEquals(ScaleBody.Condition.MORNING_AFTER_EXERCISE, t.condition)
+        assertEquals(3, t.count)
+        assertEquals(66.1, t.weightKg, 1e-9)
+        assertEquals(ScaleBody.formulaBodyFatPct(weighIn(0L, 66.1, 501), man)!!, t.bodyFatPct!!, 0.3)
+        assertEquals(66.1 - 67.2, t.weightChangeKg!!, 1e-9)
+        assertTrue(t.bodyFatChange!! < 0)
+        // With nothing from the weeks before there is a figure and no change.
+        val fresh = ScaleBody.trend(list.filter { it.atMs > 90 * day }, man, null, now, conditionOf)!!
+        assertNull(fresh.weightChangeKg)
+        assertNull(fresh.bodyFatChange)
+        // Weight-only weigh-ins still give a weight trend.
+        val shoes = ScaleBody.trend(listOf(weighIn(99 * day, 66.0, 0)), man, null, now, conditionOf)!!
+        assertEquals(66.0, shoes.weightKg, 1e-9)
+        assertNull(shoes.bodyFatPct)
+        assertNull(ScaleBody.trend(emptyList(), man, null, now, conditionOf))
+    }
+
+    @Test fun bodyScreenGetsThisAppsFiguresExceptWhereAnotherAppGaveThem() {
         val minute = 60_000L
-        val paired = ScaleProtocol.WeighIn(100 * minute, 65.5, 500, 500, 8, 0, 0)
-        val alone = ScaleProtocol.WeighIn(2000 * minute, 65.8, 510, 505, 8, 0, 0)
-        val shoes = ScaleProtocol.WeighIn(3000 * minute, 66.9, 0, 0, 45, 0, 0)
+        val shared = weighIn(100 * minute, 65.5, 500)
+        val alone = weighIn(2000 * minute, 65.8, 510)
+        val shoes = weighIn(3000 * minute, 66.9, 0)
         val renpho = listOf(
             BodyReading(BodyKind.WEIGHT, 96 * minute, 65.5, "com.qingniu.renpho"),
             BodyReading(BodyKind.BODY_FAT, 96 * minute, 13.4, "com.qingniu.renpho"),
         )
-        val all = ScaleBody.withDirect(renpho, listOf(paired, alone, shoes), man)
+        val all = ScaleBody.withDirect(renpho, listOf(shared, alone, shoes), man)
         val estimates = all.filter { it.source == ScaleBody.ESTIMATE_SOURCE }
         assertEquals(setOf(BodyKind.BODY_FAT, BodyKind.LEAN_MASS, BodyKind.BODY_WATER, BodyKind.BONE_MASS, BodyKind.RESTING_ENERGY), estimates.map { it.kind }.toSet())
         assertTrue(estimates.all { it.atMs == alone.atMs })
-        val fat = estimates.first { it.kind == BodyKind.BODY_FAT }.value
-        val gap = 13.4 - ScaleBody.untunedBodyFatPct(paired, man)!!
-        assertEquals(ScaleBody.untunedBodyFatPct(alone, man)!! + gap, fat, 1e-9)
-        // The paired weigh-in is Renpho's own (same weight within minutes), so it is not added twice; the other two are.
+        // No tuning to the other app: the figure is the formula's own.
+        assertEquals(ScaleBody.formulaBodyFatPct(alone, man)!!, estimates.first { it.kind == BodyKind.BODY_FAT }.value, 1e-12)
         assertEquals(listOf(alone.atMs, shoes.atMs), all.filter { it.source == ScaleProtocol.DIRECT_SOURCE }.map { it.atMs })
-        // With Renpho's readings out of reach, the remembered tuning gives the same figure.
-        val offline = ScaleBody.withDirect(emptyList(), listOf(alone), man, rememberedOffset = gap)
-        assertEquals(fat, offline.first { it.kind == BodyKind.BODY_FAT }.value, 1e-9)
         assertEquals("worked out from the scale's resistance", BodyLogic.sourceName(ScaleBody.ESTIMATE_SOURCE))
     }
 
-    // The user's paired weigh-in of 2026-12-26: this app read 66.10 kg and 501 / 496; Renpho showed the figures below.
-    @Test fun tunedToRenphoTheOtherFiguresComeOutAsRenphoShowsThem() {
-        val man = ScaleBody.Profile(172.9, "male")
-        val here = ScaleProtocol.WeighIn(5_000L, 66.10, 501, 496, 8, 0, 0)
-        val pairs = ScaleBody.pairs(listOf(here), emptyList(), typed = mapOf(5_000L to 13.6))
-        assertEquals(1, pairs.size)
-        val e = ScaleBody.estimate(here, man, ScaleBody.offset(pairs, man))!!
-        assertEquals(13.6, e.bodyFatPct, 1e-9)
-        assertTrue("formula alone gave ${e.untunedBodyFatPct}", e.untunedBodyFatPct in 16.0..16.6)
-        assertEquals(57.11, e.fatFreeKg, 0.005)
-        assertEquals(54.27, e.muscleKg, 0.02)
-        assertEquals(2.84, e.boneKg, 0.01)
-        assertEquals(55.8, e.skeletalMusclePct, 0.05)
-        assertEquals(12.0, e.subcutaneousFatPct, 0.05)
-        assertEquals(62.4, e.waterPct, 0.05)
-        assertEquals(19.7, e.proteinPct, 0.05)
-        assertEquals(22.1, e.bmi, 0.05)
-        // Resting energy is a standard formula, not Renpho's: 1,604 against Renpho's 1,596.
-        assertEquals(1596.0, e.restingKcal, 10.0)
-        // The day before (65.50 kg, Renpho 13.4%) the same shares give Renpho's figures too.
-        val before = ScaleBody.estimate(ScaleProtocol.WeighIn(0L, 65.50, 500, 500, 8, 0, 0), man, 13.4 - ScaleBody.untunedBodyFatPct(ScaleProtocol.WeighIn(0L, 65.50, 500, 500, 8, 0, 0), man)!!)!!
-        assertEquals(56.72, before.fatFreeKg, 0.005)
-        assertEquals(2.81, before.boneKg, 0.01)
-        assertEquals(53.91, before.muscleKg, 0.02)
-        assertEquals(11.8, before.subcutaneousFatPct, 0.05)
-        assertEquals(62.5, before.waterPct, 0.05)
-        // A typed figure tunes the Body screen's readings as well, bone included.
-        val all = ScaleBody.withDirect(emptyList(), listOf(here), man, typed = mapOf(5_000L to 13.6))
-        assertEquals(13.6, all.first { it.kind == BodyKind.BODY_FAT }.value, 1e-9)
-        assertEquals(2.84, all.first { it.kind == BodyKind.BONE_MASS }.value, 0.01)
+    @Test fun everyLabelOnTheBodyPictureHasAPlaceAndAFigure() {
+        val box = HumanFigure.STANDING_BOX
+        assertEquals(8, ScaleBody.CALLOUTS.map { it.key }.toSet().size)
+        for (left in listOf(true, false)) assertEquals((0 until ScaleBody.CALLOUT_ROWS).toList(), ScaleBody.CALLOUTS.filter { it.left == left }.map { it.row }.sorted())
+        for (c in ScaleBody.CALLOUTS) {
+            assertTrue(c.key, c.x in box[0]..box[2] && c.y in box[1]..box[3])
+            // A label on the left points at the left half of the figure, and so on, so no line crosses the body.
+            assertTrue(c.key, if (c.left) c.x < 100 else c.x > 100)
+        }
+        val e = ScaleBody.estimate(weighIn(0L, 66.1, 501), man)!!
+        val values = BodyMapValues(e, 66.1, null, ScaleBody.Tape(0L, 80.0, 38.0)).byKey
+        assertEquals(ScaleBody.CALLOUTS.map { it.key }.toSet(), values.keys)
+        assertEquals("16.3%", values.getValue("fat").second)
+        assertEquals("66.1 kg", values.getValue("weight").second)
+        assertEquals("29.5 kg", values.getValue("muscle").second)
+        assertEquals("80 cm", values.getValue("waist").second)
+        // Another app's body fat fills in when this app has none of its own; everything else waits.
+        val bare = BodyMapValues(null, 65.5, 13.4, null).byKey
+        assertEquals("13.4%", bare.getValue("fat").second)
+        assertEquals("–", bare.getValue("waist").second)
+        assertEquals("–", bare.getValue("bone").second)
     }
 }

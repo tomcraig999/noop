@@ -72,7 +72,7 @@ import kotlin.math.sin
  * light muscle on a dark panel, in either theme: "bone" is the lighter of the text and surface
  * tokens and "ink" the darker, and every shade in the drawing is a mix of those two and the red.
  */
-private data class BodyColours(
+internal data class BodyColours(
     val panel: Color,
     val under: Color,
     val ink: Color,
@@ -101,7 +101,7 @@ private data class BodyColours(
 }
 
 @Composable
-private fun bodyColours(): BodyColours {
+internal fun bodyColours(): BodyColours {
     val a = Palette.textPrimary
     val b = Palette.surfaceBase
     val bone = if (a.luminance() >= b.luminance()) a else b
@@ -352,7 +352,7 @@ private fun curvePath(v: DoubleArray): Path {
 }
 
 /** Draws the figure's steps in order. */
-private fun DrawScope.prims(prims: List<FigurePrim>, colours: BodyColours) {
+internal fun DrawScope.prims(prims: List<FigurePrim>, colours: BodyColours) {
     val outline = Stroke(width = 1.1f, join = StrokeJoin.Round)
     for (p in prims) when (p) {
         is FigurePrim.Under -> {

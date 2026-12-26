@@ -1,74 +1,64 @@
 package com.noop.personal
 
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.abs
+import kotlin.math.log10
 
 /**
- * Body composition worked out from a weigh-in read straight from the scale: its weight, its
- * resistance, and the height and sex in the profile.
+ * Body composition by this app's own method, from published formulas only. Nothing here is fitted
+ * to another app's figures: a second scale's body fat is no nearer the truth than this one's, so
+ * copying it would only copy its error.
  *
- * The scale measures two things only, weight and the resistance of the body to a small current.
- * The maker's app turns those into body fat with formulas it does not publish. This uses a
- * published one instead (Sun and others, American Journal of Clinical Nutrition, 2003), which gives
- * fat-free mass from height squared over resistance, weight and resistance. That formula was built
- * on hand-to-foot measurements and this scale measures foot to foot, so its answer is an estimate
- * that can sit a little off. Where the same weigh-in was also taken in the Renpho app, the gap
- * between the two is learnt and applied: see [pairs] and [offset].
+ * What is measured: weight and the body's resistance (the scale), waist and neck (a tape measure),
+ * and optionally one body-fat figure from a DEXA scan. What is worked out, and from what:
+ *  - fat-free mass: Sun and others, Am J Clin Nutr 2003, from height squared over resistance, weight
+ *    and resistance. Body fat is the rest of the weight.
+ *  - skeletal muscle: Janssen and others, J Appl Physiol 2000, from height squared over resistance,
+ *    sex and age.
+ *  - body water: 73% of fat-free mass, the long-standing hydration constant.
+ *  - bone: about 5% of fat-free mass, a rule of thumb, shown as approximate.
+ *  - resting energy: Katch and McArdle, from fat-free mass.
+ *  - body fat from the tape: the US Navy circumference formula (Hodgdon and Beckett, 1984).
+ *  - fat round the middle: waist divided by height, the accepted stand-in for fat round the organs,
+ *    which no bathroom scale can measure.
+ *
+ * Both body-fat formulas were built on hand-to-foot or tape measurements of other people, so each
+ * can sit a few points off for one person. The steady part is the change over time, which is why
+ * weigh-ins are compared like with like (see [Condition]) and shown as a trend. A DEXA figure, if
+ * one is ever entered, moves the scale's body fat to agree with it.
  *
  * Verified on the scale (2026-12-25): the weight matches the display, and the resistance drops to
- * zero in slippers, so it is a real measurement of the body and not a filler value.
+ * zero in slippers, so it is a real measurement of the body.
  */
 object ScaleBody {
     /** Resistances outside this range are not a foot-to-foot reading of a person; nothing is worked out from them. */
     const val MIN_RESISTANCE = 200
     const val MAX_RESISTANCE = 1200
 
-    /** Share of fat-free mass that is water. The standard figure is 0.73; the Renpho app's own readings work out at 0.722. */
-    const val WATER_SHARE = 0.722
+    const val WATER_SHARE = 0.73
+    const val BONE_SHARE = 0.05
 
-    /**
-     * How the Renpho app splits fat-free mass and body fat into its other figures. These are the
-     * ratios in two of the user's own Renpho readings (athlete mode, 2026-12-25 and 26), which agreed
-     * with each other to three figures: bone 4.95 and 4.97% of fat-free mass, skeletal muscle 64.55 and
-     * 64.58%, fat under the skin 88.1 and 88.2% of body fat. Muscle mass is fat-free mass less bone,
-     * and protein is what is left of the body after fat, water and bone; both matched exactly.
-     */
-    const val BONE_SHARE = 0.0496
-    const val SKELETAL_MUSCLE_SHARE = 0.6457
-    const val SUBCUTANEOUS_SHARE = 0.8815
-
-    /** How close in time a Renpho reading must be to count as the same weigh-in. */
-    const val PAIR_MINUTES = 30L
-    const val PAIR_KG = 0.4
-
-    /** At most this many of the latest pairs set the tuning, so it follows the body as it changes. */
-    const val PAIRS_USED = 10
-
-    data class Profile(val heightCm: Double, val sex: String)
+    data class Profile(val heightCm: Double, val sex: String, val age: Int? = null)
 
     data class Estimate(
         val bodyFatPct: Double,
         val fatFreeKg: Double,
         val fatKg: Double,
         val waterKg: Double,
+        val waterPct: Double,
+        val boneKg: Double,
+        /** Null when the profile has no age, which the formula needs. */
+        val skeletalMuscleKg: Double?,
         val restingKcal: Double,
         val bmi: Double,
-        /** What the formula gave before any tuning. */
-        val untunedBodyFatPct: Double,
-        val boneKg: Double,
-        /** Fat-free mass less bone, as the Renpho app counts muscle. */
-        val muscleKg: Double,
-        val skeletalMusclePct: Double,
-        val subcutaneousFatPct: Double,
-        val waterPct: Double,
-        val proteinPct: Double,
+        /** What the formula gave before any DEXA figure was applied. */
+        val formulaBodyFatPct: Double,
     )
-
-    /** A weigh-in taken here and in the Renpho app within minutes of each other. */
-    data class Pair(val weighIn: ScaleProtocol.WeighIn, val renphoBodyFatPct: Double)
 
     fun usable(w: ScaleProtocol.WeighIn): Boolean = w.resistanceA in MIN_RESISTANCE..MAX_RESISTANCE
 
-    /** Fat-free mass in kg by the published formula. Anyone not recorded as male or female gets the mean of the two. */
+    /** Fat-free mass in kg. Anyone not recorded as male or female gets the mean of the two. */
     fun fatFreeKg(weightKg: Double, heightCm: Double, resistance: Int, sex: String): Double {
         val index = heightCm * heightCm / resistance
         val male = -10.68 + 0.65 * index + 0.26 * weightKg + 0.02 * resistance
@@ -80,40 +70,21 @@ object ScaleBody {
         }
     }
 
-    fun untunedBodyFatPct(w: ScaleProtocol.WeighIn, profile: Profile): Double? {
+    /** Skeletal muscle in kg. The formula's sex term is 1 for a man and 0 for a woman; anyone else gets one half. */
+    fun skeletalMuscleKg(heightCm: Double, resistance: Int, sex: String, age: Int): Double {
+        val term = when (sex) { "male" -> 1.0; "female" -> 0.0; else -> 0.5 }
+        return 0.401 * heightCm * heightCm / resistance + 3.825 * term - 0.071 * age + 5.102
+    }
+
+    fun formulaBodyFatPct(w: ScaleProtocol.WeighIn, profile: Profile): Double? {
         if (!usable(w) || w.weightKg <= 0 || profile.heightCm <= 0) return null
         return (1 - fatFreeKg(w.weightKg, profile.heightCm, w.resistanceA, profile.sex) / w.weightKg) * 100
     }
 
-    /**
-     * Weigh-ins that the Renpho app also took: for each one read here with a usable resistance, the
-     * nearest body-fat reading from another app within [PAIR_MINUTES], provided that app's weight at
-     * that moment agrees to within [PAIR_KG]. Estimates this app worked out itself never count.
-     * [typed] holds Renpho body-fat figures the user entered by hand, keyed by the weigh-in's time.
-     */
-    fun pairs(direct: List<ScaleProtocol.WeighIn>, readings: List<BodyReading>, typed: Map<Long, Double> = emptyMap()): List<Pair> {
-        val theirs = readings.filter { it.source != ScaleProtocol.DIRECT_SOURCE && it.source != ESTIMATE_SOURCE }
-        val fats = theirs.filter { it.kind == BodyKind.BODY_FAT }
-        val weights = theirs.filter { it.kind == BodyKind.WEIGHT }
-        return direct.filter { usable(it) }.mapNotNull { w ->
-            // A figure the user typed in for this weigh-in stands in for one read from the other app.
-            typed[w.atMs]?.let { return@mapNotNull Pair(w, it) }
-            val fat = fats.filter { abs(it.atMs - w.atMs) <= PAIR_MINUTES * 60_000L }.minByOrNull { abs(it.atMs - w.atMs) } ?: return@mapNotNull null
-            val weight = weights.filter { abs(it.atMs - fat.atMs) <= 60_000L }.minByOrNull { abs(it.atMs - fat.atMs) }
-            if (weight != null && abs(weight.value - w.weightKg) > PAIR_KG) return@mapNotNull null
-            Pair(w, fat.value)
-        }
-    }
-
-    /** Percentage points to add to the formula's body fat so it agrees with the Renpho app, or null with no pairs. */
-    fun offset(pairs: List<Pair>, profile: Profile): Double? {
-        val gaps = pairs.sortedBy { it.weighIn.atMs }.takeLast(PAIRS_USED).mapNotNull { p -> untunedBodyFatPct(p.weighIn, profile)?.let { p.renphoBodyFatPct - it } }
-        return if (gaps.isEmpty()) null else gaps.average()
-    }
-
-    fun estimate(w: ScaleProtocol.WeighIn, profile: Profile, offset: Double?): Estimate? {
-        val untuned = untunedBodyFatPct(w, profile) ?: return null
-        val fat = (untuned + (offset ?: 0.0)).coerceIn(3.0, 60.0)
+    /** [offset] is the DEXA correction in percentage points of body fat, or null when no scan has been entered. */
+    fun estimate(w: ScaleProtocol.WeighIn, profile: Profile, offset: Double? = null): Estimate? {
+        val formula = formulaBodyFatPct(w, profile) ?: return null
+        val fat = (formula + (offset ?: 0.0)).coerceIn(3.0, 60.0)
         val fatFree = w.weightKg * (1 - fat / 100)
         val metres = profile.heightCm / 100
         return Estimate(
@@ -121,43 +92,158 @@ object ScaleBody {
             fatFreeKg = fatFree,
             fatKg = w.weightKg - fatFree,
             waterKg = fatFree * WATER_SHARE,
-            // Katch and McArdle: resting energy from fat-free mass.
+            waterPct = fatFree * WATER_SHARE / w.weightKg * 100,
+            boneKg = fatFree * BONE_SHARE,
+            skeletalMuscleKg = profile.age?.let { skeletalMuscleKg(profile.heightCm, w.resistanceA, profile.sex, it) },
             restingKcal = 370 + 21.6 * fatFree,
             bmi = w.weightKg / (metres * metres),
-            untunedBodyFatPct = untuned,
-            boneKg = fatFree * BONE_SHARE,
-            muscleKg = fatFree * (1 - BONE_SHARE),
-            skeletalMusclePct = fatFree * SKELETAL_MUSCLE_SHARE / w.weightKg * 100,
-            subcutaneousFatPct = fat * SUBCUTANEOUS_SHARE,
-            waterPct = fatFree * WATER_SHARE / w.weightKg * 100,
-            proteinPct = 100 - fat - fatFree * (WATER_SHARE + BONE_SHARE) / w.weightKg * 100,
+            formulaBodyFatPct = formula,
         )
     }
+
+    // ── The tape measure ──
+
+    /** One set of tape measurements in centimetres. The hip is only used by the formula for women. */
+    data class Tape(val atMs: Long, val waistCm: Double, val neckCm: Double, val hipCm: Double? = null)
+
+    /** Body fat by the US Navy circumference formula, or null when a measurement it needs is missing or impossible. */
+    fun navyBodyFatPct(tape: Tape, profile: Profile): Double? {
+        if (profile.heightCm <= 0) return null
+        val value = when (profile.sex) {
+            "female" -> {
+                val hip = tape.hipCm ?: return null
+                val girth = tape.waistCm + hip - tape.neckCm
+                if (girth <= 0) return null
+                495 / (1.29579 - 0.35004 * log10(girth) + 0.22100 * log10(profile.heightCm)) - 450
+            }
+            else -> {
+                val girth = tape.waistCm - tape.neckCm
+                if (girth <= 0) return null
+                495 / (1.0324 - 0.19077 * log10(girth) + 0.15456 * log10(profile.heightCm)) - 450
+            }
+        }
+        return value.takeIf { it in 2.0..65.0 }
+    }
+
+    fun waistToHeight(tape: Tape, profile: Profile): Double? = if (profile.heightCm > 0) tape.waistCm / profile.heightCm else null
+
+    /** The usual reading of waist divided by height: under a half is the aim. */
+    enum class WaistBand(val label: String) {
+        LOW("below the usual range"),
+        HEALTHY("in the healthy range"),
+        RAISED("above a half: more fat round the middle than is healthy"),
+        HIGH("well above a half: a lot of fat round the middle"),
+    }
+
+    fun waistBand(ratio: Double): WaistBand = when {
+        ratio < 0.4 -> WaistBand.LOW
+        ratio < 0.5 -> WaistBand.HEALTHY
+        ratio < 0.6 -> WaistBand.RAISED
+        else -> WaistBand.HIGH
+    }
+
+    // ── A DEXA scan, if there ever is one ──
+
+    data class Scan(val atMs: Long, val bodyFatPct: Double)
+
+    /** How long either side of a scan a weigh-in still counts as the same body. */
+    const val SCAN_DAYS = 14L
+
+    /**
+     * Percentage points to add to the scale's body fat so that it agrees with the scan: the scan's
+     * figure less the formula's for the weigh-in nearest the scan, within [SCAN_DAYS] days. Null when
+     * there is no scan or no weigh-in near enough to compare it with.
+     */
+    fun scanOffset(scan: Scan?, direct: List<ScaleProtocol.WeighIn>, profile: Profile): Double? {
+        scan ?: return null
+        val near = direct.filter { usable(it) && abs(it.atMs - scan.atMs) <= SCAN_DAYS * DAY_MS }.minByOrNull { abs(it.atMs - scan.atMs) } ?: return null
+        return formulaBodyFatPct(near, profile)?.let { scan.bodyFatPct - it }
+    }
+
+    // ── Like with like ──
+
+    /** The circumstances of a weigh-in that move the reading: resistance shifts with the time of day and with exercise. */
+    enum class Condition(val label: String) {
+        MORNING_AFTER_EXERCISE("morning, after exercise"),
+        MORNING("morning"),
+        AFTER_EXERCISE("after exercise"),
+        OTHER("later in the day"),
+    }
+
+    const val MORNING_ENDS_HOUR = 11
+    const val AFTER_EXERCISE_MINUTES = 180L
+
+    /** [workoutEndsMs] are the times workouts finished, from the strap's own record. */
+    fun condition(atMs: Long, zone: ZoneId, workoutEndsMs: List<Long>): Condition {
+        val morning = Instant.ofEpochMilli(atMs).atZone(zone).hour < MORNING_ENDS_HOUR
+        val exercised = workoutEndsMs.any { it <= atMs && atMs - it <= AFTER_EXERCISE_MINUTES * 60_000L }
+        return when {
+            morning && exercised -> Condition.MORNING_AFTER_EXERCISE
+            morning -> Condition.MORNING
+            exercised -> Condition.AFTER_EXERCISE
+            else -> Condition.OTHER
+        }
+    }
+
+    /** The middle of the recent like-for-like weigh-ins, and how it has moved against the weeks before. */
+    data class Trend(
+        val condition: Condition,
+        /** How many weigh-ins the current figures are the middle of. */
+        val count: Int,
+        val weightKg: Double,
+        val bodyFatPct: Double?,
+        /** Change against the middle of the like-for-like weigh-ins three to seven weeks earlier; null without any. */
+        val weightChangeKg: Double?,
+        val bodyFatChange: Double?,
+    )
+
+    const val TREND_DAYS = 14L
+    const val EARLIER_FROM_DAYS = 21L
+    const val EARLIER_TO_DAYS = 49L
+
+    /**
+     * The trend among weigh-ins taken in the user's most usual circumstances, so that a reading after
+     * a run is never set against one from an evening. Null with no weigh-ins.
+     */
+    fun trend(direct: List<ScaleProtocol.WeighIn>, profile: Profile, offset: Double?, nowMs: Long, conditionOf: (ScaleProtocol.WeighIn) -> Condition): Trend? {
+        if (direct.isEmpty()) return null
+        val tagged = direct.map { it to conditionOf(it) }
+        // The most common circumstances; a tie goes to whichever was used most recently.
+        val usual = tagged.groupBy { it.second }.maxWithOrNull(compareBy({ it.value.size }, { e -> e.value.maxOf { it.first.atMs } }))!!.key
+        val like = tagged.filter { it.second == usual }.map { it.first }
+        val recent = like.filter { nowMs - it.atMs <= TREND_DAYS * DAY_MS }.ifEmpty { listOf(like.maxBy { it.atMs }) }
+        val earlier = like.filter { nowMs - it.atMs in EARLIER_FROM_DAYS * DAY_MS..EARLIER_TO_DAYS * DAY_MS }
+        fun fats(list: List<ScaleProtocol.WeighIn>) = list.mapNotNull { estimate(it, profile, offset)?.bodyFatPct }
+        val weight = median(recent.map { it.weightKg })!!
+        val fat = median(fats(recent))
+        val weightBefore = median(earlier.map { it.weightKg })
+        val fatBefore = median(fats(earlier))
+        return Trend(usual, recent.size, weight, fat, weightBefore?.let { weight - it }, if (fat != null && fatBefore != null) fat - fatBefore else null)
+    }
+
+    private fun median(values: List<Double>): Double? {
+        if (values.isEmpty()) return null
+        val s = values.sorted()
+        return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
+    }
+
+    private const val DAY_MS = 86_400_000L
 
     /** The source shown for figures this app worked out from the scale's resistance. */
     const val ESTIMATE_SOURCE = "scale-estimate"
 
     /**
-     * The readings with the scale's own weigh-ins and the figures worked out from them. A weigh-in
-     * the Renpho app also took keeps Renpho's body figures and gains none of these, so two body-fat
-     * figures for one step on the scale never sit side by side. [rememberedOffset] is the tuning last
-     * worked out, used when the other app's readings cannot be read this time, so the figure shown
-     * here and the one in the export are the same figure.
+     * The readings with the scale's own weigh-ins and the figures worked out from them. Where another
+     * app reported a body-fat figure for the same weigh-in (within ten minutes), that app's figures
+     * stand for it and none are added, so two body-fat figures for one step on the scale never sit
+     * side by side.
      */
-    fun withDirect(
-        readings: List<BodyReading>,
-        direct: List<ScaleProtocol.WeighIn>,
-        profile: Profile,
-        rememberedOffset: Double? = null,
-        typed: Map<Long, Double> = emptyMap(),
-    ): List<BodyReading> {
+    fun withDirect(readings: List<BodyReading>, direct: List<ScaleProtocol.WeighIn>, profile: Profile, offset: Double? = null): List<BodyReading> {
         val out = ScaleProtocol.withDirect(readings, direct).toMutableList()
-        val paired = pairs(direct, readings)
-        val tuning = offset(pairs(direct, readings, typed), profile) ?: rememberedOffset
-        val pairedTimes = paired.map { it.weighIn.atMs }.toSet()
+        val theirs = readings.filter { it.kind == BodyKind.BODY_FAT && it.source != ESTIMATE_SOURCE }
         for (w in direct) {
-            if (w.atMs in pairedTimes) continue
-            val e = estimate(w, profile, tuning) ?: continue
+            if (theirs.any { abs(it.atMs - w.atMs) <= ScaleProtocol.SAME_MINUTES * 60_000L }) continue
+            val e = estimate(w, profile, offset) ?: continue
             out.add(BodyReading(BodyKind.BODY_FAT, w.atMs, e.bodyFatPct, ESTIMATE_SOURCE))
             out.add(BodyReading(BodyKind.LEAN_MASS, w.atMs, e.fatFreeKg, ESTIMATE_SOURCE))
             out.add(BodyReading(BodyKind.BODY_WATER, w.atMs, e.waterKg, ESTIMATE_SOURCE))
@@ -166,4 +252,23 @@ object ScaleBody {
         }
         return out
     }
+
+    // ── The body picture ──
+
+    /** One label on the body picture: which side it sits, which row, and the point on the figure its line runs to. */
+    data class Callout(val key: String, val left: Boolean, val row: Int, val x: Double, val y: Double)
+
+    const val CALLOUT_ROWS = 4
+
+    /** Points are in the standing figure's drawing space (see [HumanFigure.STANDING_BOX]). */
+    val CALLOUTS = listOf(
+        Callout("neck", true, 0, 94.0, 64.0),
+        Callout("fat", true, 1, 86.0, 150.0),
+        Callout("muscle", true, 2, 80.0, 236.0),
+        Callout("bone", true, 3, 84.0, 345.0),
+        Callout("water", false, 0, 116.0, 96.0),
+        Callout("waist", false, 1, 130.0, 166.0),
+        Callout("fatFree", false, 2, 124.0, 240.0),
+        Callout("weight", false, 3, 119.0, 398.0),
+    )
 }
