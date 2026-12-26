@@ -134,7 +134,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                     }
                 }
             }
-            val all = ScaleBody.withDirect(s.readings, direct, profile, ScaleStore(context).tuning)
+            val all = ScaleBody.withDirect(s.readings, direct, profile, ScaleStore(context).tuning, ScaleStore(context).typed())
             if (all.isNotEmpty()) {
                 LatestCard(all)
                 HistoryCard(all)

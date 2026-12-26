@@ -25,6 +25,17 @@ object ScaleBody {
     /** Share of fat-free mass that is water. The standard figure is 0.73; the Renpho app's own readings work out at 0.722. */
     const val WATER_SHARE = 0.722
 
+    /**
+     * How the Renpho app splits fat-free mass and body fat into its other figures. These are the
+     * ratios in two of the user's own Renpho readings (athlete mode, 2026-12-25 and 26), which agreed
+     * with each other to three figures: bone 4.95 and 4.97% of fat-free mass, skeletal muscle 64.55 and
+     * 64.58%, fat under the skin 88.1 and 88.2% of body fat. Muscle mass is fat-free mass less bone,
+     * and protein is what is left of the body after fat, water and bone; both matched exactly.
+     */
+    const val BONE_SHARE = 0.0496
+    const val SKELETAL_MUSCLE_SHARE = 0.6457
+    const val SUBCUTANEOUS_SHARE = 0.8815
+
     /** How close in time a Renpho reading must be to count as the same weigh-in. */
     const val PAIR_MINUTES = 30L
     const val PAIR_KG = 0.4
@@ -43,6 +54,13 @@ object ScaleBody {
         val bmi: Double,
         /** What the formula gave before any tuning. */
         val untunedBodyFatPct: Double,
+        val boneKg: Double,
+        /** Fat-free mass less bone, as the Renpho app counts muscle. */
+        val muscleKg: Double,
+        val skeletalMusclePct: Double,
+        val subcutaneousFatPct: Double,
+        val waterPct: Double,
+        val proteinPct: Double,
     )
 
     /** A weigh-in taken here and in the Renpho app within minutes of each other. */
@@ -71,12 +89,15 @@ object ScaleBody {
      * Weigh-ins that the Renpho app also took: for each one read here with a usable resistance, the
      * nearest body-fat reading from another app within [PAIR_MINUTES], provided that app's weight at
      * that moment agrees to within [PAIR_KG]. Estimates this app worked out itself never count.
+     * [typed] holds Renpho body-fat figures the user entered by hand, keyed by the weigh-in's time.
      */
-    fun pairs(direct: List<ScaleProtocol.WeighIn>, readings: List<BodyReading>): List<Pair> {
+    fun pairs(direct: List<ScaleProtocol.WeighIn>, readings: List<BodyReading>, typed: Map<Long, Double> = emptyMap()): List<Pair> {
         val theirs = readings.filter { it.source != ScaleProtocol.DIRECT_SOURCE && it.source != ESTIMATE_SOURCE }
         val fats = theirs.filter { it.kind == BodyKind.BODY_FAT }
         val weights = theirs.filter { it.kind == BodyKind.WEIGHT }
         return direct.filter { usable(it) }.mapNotNull { w ->
+            // A figure the user typed in for this weigh-in stands in for one read from the other app.
+            typed[w.atMs]?.let { return@mapNotNull Pair(w, it) }
             val fat = fats.filter { abs(it.atMs - w.atMs) <= PAIR_MINUTES * 60_000L }.minByOrNull { abs(it.atMs - w.atMs) } ?: return@mapNotNull null
             val weight = weights.filter { abs(it.atMs - fat.atMs) <= 60_000L }.minByOrNull { abs(it.atMs - fat.atMs) }
             if (weight != null && abs(weight.value - w.weightKg) > PAIR_KG) return@mapNotNull null
@@ -104,6 +125,12 @@ object ScaleBody {
             restingKcal = 370 + 21.6 * fatFree,
             bmi = w.weightKg / (metres * metres),
             untunedBodyFatPct = untuned,
+            boneKg = fatFree * BONE_SHARE,
+            muscleKg = fatFree * (1 - BONE_SHARE),
+            skeletalMusclePct = fatFree * SKELETAL_MUSCLE_SHARE / w.weightKg * 100,
+            subcutaneousFatPct = fat * SUBCUTANEOUS_SHARE,
+            waterPct = fatFree * WATER_SHARE / w.weightKg * 100,
+            proteinPct = 100 - fat - fatFree * (WATER_SHARE + BONE_SHARE) / w.weightKg * 100,
         )
     }
 
@@ -117,10 +144,16 @@ object ScaleBody {
      * worked out, used when the other app's readings cannot be read this time, so the figure shown
      * here and the one in the export are the same figure.
      */
-    fun withDirect(readings: List<BodyReading>, direct: List<ScaleProtocol.WeighIn>, profile: Profile, rememberedOffset: Double? = null): List<BodyReading> {
+    fun withDirect(
+        readings: List<BodyReading>,
+        direct: List<ScaleProtocol.WeighIn>,
+        profile: Profile,
+        rememberedOffset: Double? = null,
+        typed: Map<Long, Double> = emptyMap(),
+    ): List<BodyReading> {
         val out = ScaleProtocol.withDirect(readings, direct).toMutableList()
         val paired = pairs(direct, readings)
-        val tuning = offset(paired, profile) ?: rememberedOffset
+        val tuning = offset(pairs(direct, readings, typed), profile) ?: rememberedOffset
         val pairedTimes = paired.map { it.weighIn.atMs }.toSet()
         for (w in direct) {
             if (w.atMs in pairedTimes) continue
@@ -128,6 +161,7 @@ object ScaleBody {
             out.add(BodyReading(BodyKind.BODY_FAT, w.atMs, e.bodyFatPct, ESTIMATE_SOURCE))
             out.add(BodyReading(BodyKind.LEAN_MASS, w.atMs, e.fatFreeKg, ESTIMATE_SOURCE))
             out.add(BodyReading(BodyKind.BODY_WATER, w.atMs, e.waterKg, ESTIMATE_SOURCE))
+            out.add(BodyReading(BodyKind.BONE_MASS, w.atMs, e.boneKg, ESTIMATE_SOURCE))
             out.add(BodyReading(BodyKind.RESTING_ENERGY, w.atMs, e.restingKcal, ESTIMATE_SOURCE))
         }
         return out

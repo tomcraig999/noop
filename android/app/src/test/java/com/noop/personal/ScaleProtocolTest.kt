@@ -235,7 +235,7 @@ class ScaleProtocolTest {
         )
         val all = ScaleBody.withDirect(renpho, listOf(paired, alone, shoes), man)
         val estimates = all.filter { it.source == ScaleBody.ESTIMATE_SOURCE }
-        assertEquals(setOf(BodyKind.BODY_FAT, BodyKind.LEAN_MASS, BodyKind.BODY_WATER, BodyKind.RESTING_ENERGY), estimates.map { it.kind }.toSet())
+        assertEquals(setOf(BodyKind.BODY_FAT, BodyKind.LEAN_MASS, BodyKind.BODY_WATER, BodyKind.BONE_MASS, BodyKind.RESTING_ENERGY), estimates.map { it.kind }.toSet())
         assertTrue(estimates.all { it.atMs == alone.atMs })
         val fat = estimates.first { it.kind == BodyKind.BODY_FAT }.value
         val gap = 13.4 - ScaleBody.untunedBodyFatPct(paired, man)!!
@@ -246,5 +246,37 @@ class ScaleProtocolTest {
         val offline = ScaleBody.withDirect(emptyList(), listOf(alone), man, rememberedOffset = gap)
         assertEquals(fat, offline.first { it.kind == BodyKind.BODY_FAT }.value, 1e-9)
         assertEquals("worked out from the scale's resistance", BodyLogic.sourceName(ScaleBody.ESTIMATE_SOURCE))
+    }
+
+    // The user's paired weigh-in of 2026-12-26: this app read 66.10 kg and 501 / 496; Renpho showed the figures below.
+    @Test fun tunedToRenphoTheOtherFiguresComeOutAsRenphoShowsThem() {
+        val man = ScaleBody.Profile(172.9, "male")
+        val here = ScaleProtocol.WeighIn(5_000L, 66.10, 501, 496, 8, 0, 0)
+        val pairs = ScaleBody.pairs(listOf(here), emptyList(), typed = mapOf(5_000L to 13.6))
+        assertEquals(1, pairs.size)
+        val e = ScaleBody.estimate(here, man, ScaleBody.offset(pairs, man))!!
+        assertEquals(13.6, e.bodyFatPct, 1e-9)
+        assertTrue("formula alone gave ${e.untunedBodyFatPct}", e.untunedBodyFatPct in 16.0..16.6)
+        assertEquals(57.11, e.fatFreeKg, 0.005)
+        assertEquals(54.27, e.muscleKg, 0.02)
+        assertEquals(2.84, e.boneKg, 0.01)
+        assertEquals(55.8, e.skeletalMusclePct, 0.05)
+        assertEquals(12.0, e.subcutaneousFatPct, 0.05)
+        assertEquals(62.4, e.waterPct, 0.05)
+        assertEquals(19.7, e.proteinPct, 0.05)
+        assertEquals(22.1, e.bmi, 0.05)
+        // Resting energy is a standard formula, not Renpho's: 1,604 against Renpho's 1,596.
+        assertEquals(1596.0, e.restingKcal, 10.0)
+        // The day before (65.50 kg, Renpho 13.4%) the same shares give Renpho's figures too.
+        val before = ScaleBody.estimate(ScaleProtocol.WeighIn(0L, 65.50, 500, 500, 8, 0, 0), man, 13.4 - ScaleBody.untunedBodyFatPct(ScaleProtocol.WeighIn(0L, 65.50, 500, 500, 8, 0, 0), man)!!)!!
+        assertEquals(56.72, before.fatFreeKg, 0.005)
+        assertEquals(2.81, before.boneKg, 0.01)
+        assertEquals(53.91, before.muscleKg, 0.02)
+        assertEquals(11.8, before.subcutaneousFatPct, 0.05)
+        assertEquals(62.5, before.waterPct, 0.05)
+        // A typed figure tunes the Body screen's readings as well, bone included.
+        val all = ScaleBody.withDirect(emptyList(), listOf(here), man, typed = mapOf(5_000L to 13.6))
+        assertEquals(13.6, all.first { it.kind == BodyKind.BODY_FAT }.value, 1e-9)
+        assertEquals(2.84, all.first { it.kind == BodyKind.BONE_MASS }.value, 0.01)
     }
 }

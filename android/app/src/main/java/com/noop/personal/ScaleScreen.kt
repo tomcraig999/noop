@@ -50,6 +50,20 @@ class ScaleStore(context: Context) {
         get() = if (prefs.contains("tuning")) prefs.getFloat("tuning", 0f).toDouble() else null
         set(value) = prefs.edit().apply { if (value == null) remove("tuning") else putFloat("tuning", value.toFloat()) }.apply()
 
+    /** Renpho body-fat figures typed in by hand, keyed by the time of the weigh-in they belong to. */
+    fun typed(): Map<Long, Double> = try {
+        org.json.JSONObject(prefs.getString("typed", "{}") ?: "{}").let { o -> o.keys().asSequence().associate { it.toLong() to o.getDouble(it) } }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    fun type(atMs: Long, bodyFatPct: Double) {
+        val o = org.json.JSONObject()
+        for ((t, v) in typed()) o.put(t.toString(), v)
+        o.put(atMs.toString(), bodyFatPct)
+        prefs.edit().putString("typed", o.toString()).apply()
+    }
+
     fun weighIns(): List<ScaleProtocol.WeighIn> = ScaleProtocol.decode(prefs.getString("weighIns", null))
 
     fun add(w: ScaleProtocol.WeighIn) = save(weighIns() + w)
@@ -130,7 +144,9 @@ internal fun WeighInCard(readings: List<BodyReading>, profile: ScaleBody.Profile
                 WeighStage.LISTENING, WeighStage.CONNECTED -> NoopButton("Cancel", kind = NoopButtonKind.Secondary, fullWidth = true) { probe.close(); stage = WeighStage.IDLE }
                 else -> NoopButton(if (stage == WeighStage.SAVED) "Weigh in again" else "Weigh in", fullWidth = true, onClick = start)
             }
-            val pairs = ScaleBody.pairs(history, readings)
+            var typed by remember { mutableStateOf(store.typed()) }
+            var entry by remember { mutableStateOf("") }
+            val pairs = ScaleBody.pairs(history, readings, typed)
             val fresh = ScaleBody.offset(pairs, profile)
             if (fresh != null && fresh.toFloat() != store.tuning?.toFloat()) store.tuning = fresh
             val tuning = fresh ?: store.tuning
@@ -147,7 +163,9 @@ internal fun WeighInCard(readings: List<BodyReading>, profile: ScaleBody.Profile
                     }
                     if (e != null) {
                         Text(
-                            "Fat-free %.1f kg, water %.1f kg, resting %.0f kcal, BMI %.1f. Resistance %d.".format(e.fatFreeKg, e.waterKg, e.restingKcal, e.bmi, w.resistanceA),
+                            "Fat-free %.2f kg, muscle %.2f kg, bone %.2f kg, skeletal muscle %.1f%%, water %.1f%%, protein %.1f%%, fat under the skin %.1f%%, resting %.0f kcal, BMI %.1f. Resistance %d / %d.".format(
+                                e.fatFreeKg, e.muscleKg, e.boneKg, e.skeletalMusclePct, e.waterPct, e.proteinPct, e.subcutaneousFatPct, e.restingKcal, e.bmi, w.resistanceA, w.resistanceB,
+                            ),
                             style = NoopType.caption,
                             color = Palette.textTertiary,
                         )
@@ -161,6 +179,21 @@ internal fun WeighInCard(readings: List<BodyReading>, profile: ScaleBody.Profile
                     style = NoopType.caption,
                     color = Palette.textTertiary,
                 )
+                val last = history.lastOrNull()
+                if (last != null && ScaleBody.usable(last) && pairs.none { it.weighIn.atMs == last.atMs }) {
+                    OutlinedTextField(
+                        value = entry,
+                        onValueChange = { entry = it },
+                        label = { Text("Renpho's body fat % for the last weigh-in") },
+                        singleLine = true,
+                        colors = personalFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val pct = entry.replace(',', '.').toDoubleOrNull()?.takeIf { it in 3.0..60.0 }
+                    NoopButton("Tune to this figure", kind = NoopButtonKind.Secondary, fullWidth = true, enabled = pct != null) {
+                        pct?.let { store.type(last.atMs, it); typed = store.typed(); entry = ""; onSaved() }
+                    }
+                }
                 Text(
                     "Remove the last one",
                     style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold),
