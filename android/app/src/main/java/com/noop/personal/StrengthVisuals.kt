@@ -181,9 +181,11 @@ fun MusclesCard(exercise: Exercise, motion: Motion?) {
             if (exercise.alsoWorks.isNotEmpty()) Legend(colours.also, "Also", exercise.alsoWorks)
             if (motion != null) {
                 Text("How it moves", style = NoopType.headline, color = Palette.textPrimary)
-                MovingFigure(exercise, motion, colours)
+                val clip = ExerciseVideos.BY_EXERCISE[exercise.id]
+                if (clip != null) MovingClip(exercise, motion, clip) else MovingFigure(exercise, motion, colours)
                 Text(
-                    "A diagram of the path, built from the exercise's description. It is not a film of a person.",
+                    if (clip != null) "A generated film of a model, checked against the exercise's description. It is not a film of a person."
+                    else "A diagram of the path, built from the exercise's description. It is not a film of a person.",
                     style = NoopType.caption,
                     color = Palette.textTertiary,
                 )

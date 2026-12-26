@@ -213,4 +213,13 @@ class StrengthMotionTest {
         }
         assertTrue("exercises with a watch line: $withWatch", withWatch >= 40)
     }
+
+    @Test fun everyFilmBelongsToAnExerciseWithAMovementAndItsFileIsThere() {
+        assertEquals(ExerciseVideos.FILES.keys, ExerciseVideos.BY_EXERCISE.keys)
+        for ((id, file) in ExerciseVideos.FILES) {
+            assertTrue("$id has no movement", motions.containsKey(id))
+            val found = listOf("src/main/res/raw/$file", "app/src/main/res/raw/$file").map { File(it) }.firstOrNull { it.exists() }
+            assertTrue("$file is missing", found != null && found.length() > 50_000)
+        }
+    }
 }
