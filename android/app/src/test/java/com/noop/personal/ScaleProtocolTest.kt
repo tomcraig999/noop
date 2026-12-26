@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The byte rules, held against the worked examples in the published protocol write-ups. */
 class ScaleProtocolTest {
@@ -346,5 +347,87 @@ class ScaleProtocolTest {
         assertEquals(1.0, ScaleBody.beatScale(0.6), 0.001)
         assertEquals(ScaleBody.beatScale(0.001), ScaleBody.beatScale(0.999), 1e-6)
         assertTrue((0..100).all { ScaleBody.beatScale(it / 100.0) in 1.0..1.21 })
+    }
+
+    @Test fun theTapeBringsTheScalesBodyFatIntoLineUnlessThereIsAScan() {
+        val day = 86_400_000L
+        val morning = weighIn(100 * day, 66.1, 501)
+        val later = weighIn(104 * day, 66.4, 512)
+        val tape = ScaleBody.Tape(100 * day + 3_600_000L, 80.0, 38.0)
+        val byTape = ScaleBody.correction(null, tape, listOf(morning, later), man)
+        assertEquals(ScaleBody.Anchor.TAPE, byTape.anchor)
+        // On the day of the tape the picture's body fat is the tape's 13.2%, and the formula's 16.3% is kept as a note.
+        val e = ScaleBody.estimate(morning, man, byTape.offset)!!
+        assertEquals(ScaleBody.navyBodyFatPct(tape, man)!!, e.bodyFatPct, 1e-9)
+        assertEquals(16.254, e.formulaBodyFatPct, 1e-3)
+        // Afterwards it still follows the scale: a higher resistance reads as more fat than on the tape day.
+        assertTrue(ScaleBody.estimate(later, man, byTape.offset)!!.bodyFatPct > e.bodyFatPct)
+        // A scan outranks the tape; with neither, or with no weigh-in to fix it on, nothing is applied.
+        val byScan = ScaleBody.correction(ScaleBody.Scan(100 * day, 14.0), tape, listOf(morning), man)
+        assertEquals(ScaleBody.Anchor.SCAN, byScan.anchor)
+        assertEquals(14.0, ScaleBody.estimate(morning, man, byScan.offset)!!.bodyFatPct, 1e-9)
+        assertEquals(ScaleBody.Correction(ScaleBody.Anchor.NONE, null), ScaleBody.correction(null, null, listOf(morning), man))
+        assertEquals(ScaleBody.Anchor.NONE, ScaleBody.correction(null, tape, listOf(weighIn(100 * day, 66.1, 0)), man).anchor)
+    }
+
+    @Test fun theMuscleMapsCoverEveryMuscleTheLibraryNames() {
+        fun asset(name: String) = listOf("src/main/assets/strength/$name", "app/src/main/assets/strength/$name").map { File(it) }.first { it.exists() }.readText()
+        val named = (ExerciseLibrary.decode(asset("exercises.json")) + ExerciseLibrary.decode(asset("extra_exercises.json"))).flatMap { it.muscles + it.alsoWorks }.toSet()
+        assertTrue("not on either picture: ${named - (BodyMuscles.FRONT + BodyMuscles.BACK).toSet()}", (BodyMuscles.FRONT + BodyMuscles.BACK).containsAll(named))
+        for ((file, labels) in listOf("body_front_muscles.png" to BodyMuscles.FRONT, "body_back_muscles.png" to BodyMuscles.BACK)) {
+            val grey = greyPng(listOf("src/main/res/drawable-nodpi/$file", "app/src/main/res/drawable-nodpi/$file").map { File(it) }.first { it.exists() }.readBytes())
+            val counts = IntArray(labels.size)
+            for (value in grey) {
+                // Every pixel is exactly one of the map's numbers.
+                assertEquals(file, 0, value % BodyMuscles.STEP)
+                counts[BodyMuscles.index(value, labels)] += 1
+            }
+            assertEquals(237 * 600, grey.size)
+            for (i in 1 until labels.size) assertTrue("$file has no ${labels[i]}", counts[i] > 300)
+        }
+        assertEquals(listOf(MuscleState.OFF, MuscleState.MAIN, MuscleState.OFF, MuscleState.ALSO), BodyMuscles.states(BodyMuscles.FRONT, listOf("Chest"), listOf("Quads")).take(4))
+        assertEquals(3, BodyMuscles.index(60, BodyMuscles.FRONT))
+        assertEquals(0, BodyMuscles.index(240, BodyMuscles.FRONT))
+    }
+
+    /** The pixels of an 8-bit grey PNG, read by hand because the test classpath has no image library. */
+    private fun greyPng(bytes: ByteArray): IntArray {
+        fun int(at: Int) = ((bytes[at].toInt() and 0xFF) shl 24) or ((bytes[at + 1].toInt() and 0xFF) shl 16) or ((bytes[at + 2].toInt() and 0xFF) shl 8) or (bytes[at + 3].toInt() and 0xFF)
+        var at = 8
+        var width = 0
+        var height = 0
+        val data = java.io.ByteArrayOutputStream()
+        while (at < bytes.size) {
+            val length = int(at)
+            val type = String(bytes, at + 4, 4, Charsets.US_ASCII)
+            if (type == "IHDR") {
+                width = int(at + 8); height = int(at + 12)
+                assertEquals("bit depth", 8, bytes[at + 16].toInt())
+                assertEquals("grey", 0, bytes[at + 17].toInt())
+            }
+            if (type == "IDAT") data.write(bytes, at + 8, length)
+            at += length + 12
+        }
+        val raw = ByteArray((width + 1) * height)
+        java.util.zip.Inflater().apply { setInput(data.toByteArray()); inflate(raw); end() }
+        val out = IntArray(width * height)
+        for (y in 0 until height) {
+            val filter = raw[y * (width + 1)].toInt()
+            for (x in 0 until width) {
+                val value = raw[y * (width + 1) + 1 + x].toInt() and 0xFF
+                val left = if (x > 0) out[y * width + x - 1] else 0
+                val up = if (y > 0) out[(y - 1) * width + x] else 0
+                val corner = if (x > 0 && y > 0) out[(y - 1) * width + x - 1] else 0
+                val predicted = when (filter) {
+                    0 -> 0
+                    1 -> left
+                    2 -> up
+                    3 -> (left + up) / 2
+                    else -> { val p = left + up - corner; val a = kotlin.math.abs(p - left); val b = kotlin.math.abs(p - up); val c = kotlin.math.abs(p - corner); if (a <= b && a <= c) left else if (b <= c) up else corner }
+                }
+                out[y * width + x] = (value + predicted) and 0xFF
+            }
+        }
+        return out
     }
 }

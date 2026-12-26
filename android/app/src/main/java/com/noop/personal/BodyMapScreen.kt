@@ -69,6 +69,7 @@ internal fun BodyMapCard(
     profile: ScaleBody.Profile,
     trend: ScaleBody.Trend?,
     beat: ScaleBody.Beat?,
+    anchor: ScaleBody.Anchor,
 ) {
     val values = remember(estimate, weightKg, otherBodyFatPct, tape) { BodyMapValues(estimate, weightKg, otherBodyFatPct, tape) }
     var back by remember { mutableStateOf(false) }
@@ -136,13 +137,20 @@ internal fun BodyMapCard(
                 Text("BMI %.1f. Resting energy about %.0f kcal a day.".format(estimate.bmi, estimate.restingKcal), style = NoopType.subhead, color = Palette.textSecondary)
             }
             if (tape != null) {
-                val navy = ScaleBody.navyBodyFatPct(tape, profile)
-                val ratio = ScaleBody.waistToHeight(tape, profile)
-                val parts = buildList {
-                    if (navy != null) add("By tape measure, body fat is %.1f%%.".format(navy))
-                    if (ratio != null) add("Your waist is %.2f of your height, %s.".format(ratio, ScaleBody.waistBand(ratio).label))
+                ScaleBody.waistToHeight(tape, profile)?.let { ratio ->
+                    Text("Your waist is %.2f of your height, %s.".format(ratio, ScaleBody.waistBand(ratio).label), style = NoopType.subhead, color = Palette.textSecondary)
                 }
-                if (parts.isNotEmpty()) Text(parts.joinToString(" "), style = NoopType.subhead, color = Palette.textSecondary)
+            }
+            if (estimate != null) {
+                Text(
+                    when (anchor) {
+                        ScaleBody.Anchor.SCAN -> "Body fat is kept in line with your DEXA scan and moves from there with the scale's reading."
+                        ScaleBody.Anchor.TAPE -> "Body fat is kept in line with your tape measurement and moves from there with the scale's reading. The scale's formula alone gave %.1f%%.".format(estimate.formulaBodyFatPct)
+                        ScaleBody.Anchor.NONE -> "Body fat is from the scale's formula alone, which can read a few points high or low. A tape measurement below brings it into line."
+                    },
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
             }
             if (trend != null) {
                 fun signed(v: Double, unit: String) = "%+.1f%s".format(v, unit)
@@ -156,7 +164,7 @@ internal fun BodyMapCard(
                 )
             }
             Text(
-                "These are estimates by published formulas, from the scale's resistance and a tape measure. Any one figure can sit a few points off; the change over weeks is the part to trust. Tap the figure to turn it round.",
+                "These are estimates by published formulas, from the scale's resistance and a tape measure. The change over weeks is the part to trust. Tap the figure to turn it round.",
                 style = NoopType.caption,
                 color = Palette.textTertiary,
             )

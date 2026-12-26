@@ -109,7 +109,8 @@ fun BodyScreen(viewModel: AppViewModel) {
             val diagnosis = BodyLogic.diagnose(s.access, s.readings, now)
             // Read again whenever a tape measurement or a scan figure is saved.
             val tape = remember(bodyVersion) { scaleStore.tapes().lastOrNull() }
-            val offset = remember(bodyVersion, direct) { ScaleBody.scanOffset(scaleStore.scan, direct, profile) }
+            val correction = remember(bodyVersion, direct) { ScaleBody.correction(scaleStore.scan, scaleStore.tapes().lastOrNull(), direct, profile) }
+            val offset = correction.offset
             val zone = remember { ZoneId.systemDefault() }
             val ends = remember(workouts) { workouts.map { it.endTs * 1000L } }
             val conditionOf = { w: ScaleProtocol.WeighIn -> ScaleBody.condition(w.atMs, zone, ends) }
@@ -125,6 +126,7 @@ fun BodyScreen(viewModel: AppViewModel) {
                 profile = profile,
                 trend = ScaleBody.trend(direct, profile, offset, System.currentTimeMillis(), conditionOf),
                 beat = ScaleBody.beat(liveBpm, strap.bonded, strap.worn, today?.restingHr),
+                anchor = correction.anchor,
             )
             WeighInCard(profile, offset, conditionOf, onSaved = { direct = scaleStore.weighIns() }, onOpenTest = { scaleTest = true })
             TapeCard(scaleStore, profile) { bodyVersion++ }

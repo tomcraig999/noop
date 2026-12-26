@@ -175,11 +175,13 @@ fun MusclesCard(exercise: Exercise, motion: Motion?) {
     val colours = bodyColours()
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(if (motion != null) "How it moves" else "Muscles worked", style = NoopType.headline, color = Palette.textPrimary)
-            if (motion != null) MovingFigure(exercise, motion, colours) else StillMap(exercise, colours)
+            Text("Muscles worked", style = NoopType.headline, color = Palette.textPrimary)
+            RenderedMuscleMap(exercise)
             Legend(colours.main, "Main", exercise.muscles)
             if (exercise.alsoWorks.isNotEmpty()) Legend(colours.also, "Also", exercise.alsoWorks)
             if (motion != null) {
+                Text("How it moves", style = NoopType.headline, color = Palette.textPrimary)
+                MovingFigure(exercise, motion, colours)
                 Text(
                     "A diagram of the path, built from the exercise's description. It is not a film of a person.",
                     style = NoopType.caption,
@@ -198,22 +200,6 @@ private fun Legend(colour: Color, title: String, muscles: List<String>) {
     }
 }
 
-@Composable
-private fun StillMap(exercise: Exercise, colours: BodyColours) {
-    val described = "Body map. Main muscles: ${exercise.muscles.joinToString(", ")}." +
-        if (exercise.alsoWorks.isEmpty()) "" else " Also: ${exercise.alsoWorks.joinToString(", ")}."
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().semantics { contentDescription = described }) {
-        for ((label, back) in listOf("Front" to false, "Back" to true)) {
-            val prims = remember(exercise.id, back) { HumanFigure.standing(exercise.muscles, exercise.alsoWorks, back) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Canvas(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(12.dp)).background(colours.panel).padding(6.dp)) {
-                    inBox(HumanFigure.STANDING_BOX) { prims(prims, colours) }
-                }
-                Text(label, style = NoopType.caption, color = Palette.textTertiary)
-            }
-        }
-    }
-}
 
 @Composable
 private fun MovingFigure(exercise: Exercise, motion: Motion, colours: BodyColours) {

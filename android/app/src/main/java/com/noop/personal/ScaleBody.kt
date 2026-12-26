@@ -160,6 +160,30 @@ object ScaleBody {
         return formulaBodyFatPct(near, profile)?.let { scan.bodyFatPct - it }
     }
 
+    /** What the scale's body fat is being kept in line with. */
+    enum class Anchor { NONE, TAPE, SCAN }
+
+    data class Correction(val anchor: Anchor, val offset: Double?)
+
+    /**
+     * The correction applied to the scale's body fat. The scale's formula was built on hand-to-foot
+     * measurements, and on a foot-to-foot scale it can sit a few points off for one person, always in
+     * the same direction. So where there is something better to hold it against, it is moved to agree:
+     * a DEXA scan if one has been entered, otherwise the latest tape measurement (the Navy formula).
+     * The correction is fixed on the weigh-in nearest that measurement; from then on body fat still
+     * moves with the scale's reading day by day, and the screen shows one body-fat figure, not two.
+     */
+    fun correction(scan: Scan?, tape: Tape?, direct: List<ScaleProtocol.WeighIn>, profile: Profile): Correction {
+        scanOffset(scan, direct, profile)?.let { return Correction(Anchor.SCAN, it) }
+        if (tape != null) {
+            val navy = navyBodyFatPct(tape, profile)
+            val near = direct.filter { usable(it) }.minByOrNull { abs(it.atMs - tape.atMs) }
+            val formula = near?.let { formulaBodyFatPct(it, profile) }
+            if (navy != null && formula != null) return Correction(Anchor.TAPE, navy - formula)
+        }
+        return Correction(Anchor.NONE, null)
+    }
+
     // ── Like with like ──
 
     /** The circumstances of a weigh-in that move the reading: resistance shifts with the time of day and with exercise. */
