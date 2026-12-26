@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -17,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,28 +40,29 @@ import com.noop.ui.Palette
  * a clip keeps the drawn moving figure.
  */
 object ExerciseVideos {
-    /** Exercise id to the clip's raw resource. */
-    val BY_EXERCISE: Map<String, Int> = mapOf(
-        "One-Arm_Kettlebell_Swings" to R.raw.move_kettlebell_swing,
-    )
+    /** One clip: its raw resource, its file name (so a test can check it is there) and its shape as width over height. */
+    class Clip(val resource: Int, val file: String, val aspect: Float)
 
-    /** The clips' files, by exercise id, so a test can check each one is there. */
-    val FILES: Map<String, String> = mapOf(
-        "One-Arm_Kettlebell_Swings" to "move_kettlebell_swing.mp4",
+    val BY_EXERCISE: Map<String, Clip> = mapOf(
+        "One-Arm_Kettlebell_Swings" to Clip(R.raw.move_kettlebell_swing, "move_kettlebell_swing.mp4", 498f / 874f),
+        "Pushups" to Clip(R.raw.move_pushup, "move_pushup.mp4", 800f / 400f),
     )
 }
 
 /** The clip beside the movement's stages: tap to pause. The clip is silent and loops for as long as it is on screen. */
 @Composable
-fun MovingClip(exercise: Exercise, motion: Motion, clip: Int) {
+fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
+    val clip = film.resource
     var paused by remember(clip) { mutableStateOf(false) }
     val holder = remember(clip) { arrayOfNulls<MediaPlayer>(1) }
     DisposableEffect(clip) {
         onDispose { holder[0]?.release(); holder[0] = null }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+    val player: @Composable (Modifier) -> Unit = { shape ->
+        // Keyed on the clip, so moving to another exercise builds a fresh player and does not keep showing the last film.
+        key(clip) {
         AndroidView(
-            modifier = Modifier.width(150.dp).height(263.dp).clip(RoundedCornerShape(12.dp))
+            modifier = shape.clip(RoundedCornerShape(12.dp))
                 .clickable(onClickLabel = if (paused) "Play" else "Pause") {
                     paused = !paused
                     holder[0]?.let { runCatching { if (paused) it.pause() else it.start() } }
@@ -94,7 +97,10 @@ fun MovingClip(exercise: Exercise, motion: Motion, clip: Int) {
                 }
             },
         )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+    }
+    val stages: @Composable (Modifier) -> Unit = { side ->
+        Column(side, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (s in motion.stages) {
                 Column {
                     Text(s.title, style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
@@ -102,6 +108,18 @@ fun MovingClip(exercise: Exercise, motion: Motion, clip: Int) {
                 }
             }
             Text(if (paused) "Paused. Tap the film to play." else "Tap the film to pause.", style = NoopType.caption, color = Palette.textTertiary)
+        }
+    }
+    // A movement lying along the floor gets the full width with its stages underneath; an upright one sits beside them.
+    if (film.aspect > 1.2f) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            player(Modifier.fillMaxWidth().aspectRatio(film.aspect))
+            stages(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            player(Modifier.width(150.dp).height((150f / film.aspect).dp))
+            Column(Modifier.weight(1f)) { stages(Modifier.fillMaxWidth()) }
         }
     }
 }

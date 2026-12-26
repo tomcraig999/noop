@@ -215,11 +215,12 @@ class StrengthMotionTest {
     }
 
     @Test fun everyFilmBelongsToAnExerciseWithAMovementAndItsFileIsThere() {
-        assertEquals(ExerciseVideos.FILES.keys, ExerciseVideos.BY_EXERCISE.keys)
-        for ((id, file) in ExerciseVideos.FILES) {
+        assertEquals(setOf("One-Arm_Kettlebell_Swings", "Pushups"), ExerciseVideos.BY_EXERCISE.keys)
+        for ((id, clip) in ExerciseVideos.BY_EXERCISE) {
             assertTrue("$id has no movement", motions.containsKey(id))
-            val found = listOf("src/main/res/raw/$file", "app/src/main/res/raw/$file").map { File(it) }.firstOrNull { it.exists() }
-            assertTrue("$file is missing", found != null && found.length() > 50_000)
+            val found = listOf("src/main/res/raw/${clip.file}", "app/src/main/res/raw/${clip.file}").map { File(it) }.firstOrNull { it.exists() }
+            assertTrue("${clip.file} is missing", found != null && found.length() > 50_000)
+            assertTrue(id, clip.aspect in 0.3f..3f)
         }
     }
 }
