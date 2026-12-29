@@ -120,6 +120,53 @@ class PersonalKeyMetricsTest {
         assertNull(PersonalKeyMetrics.bodyFat(emptyList()))
     }
 
+    private val utc = java.time.ZoneId.of("UTC")
+    private fun at(day: String, hour: Int) = java.time.LocalDate.parse(day).atTime(hour, 0).atZone(utc).toInstant().toEpochMilli()
+    private fun weigh(day: String, hour: Int, kg: Double, resistance: Int) = ScaleProtocol.WeighIn(at(day, hour), kg, resistance, resistance - 5, 8, 1, 1)
+    private val man = ScaleBody.Profile(173.0, "male", 48)
+
+    @Test fun scaleWeighInsBecomeOneEntryPerDayWithTheBodyScreensFigure() {
+        // Two weigh-ins on the 29th: the later one in slippers (no resistance) still gives the day's weight,
+        // and the day's body fat comes from the earlier one that measured it.
+        val direct = listOf(weigh("2026-12-28", 7, 66.1, 501), weigh("2026-12-29", 7, 65.8, 498), weigh("2026-12-29", 19, 66.4, 0))
+        val days = PersonalKeyMetrics.scaleDays(direct, man, offset = -3.0, zone = utc)
+        assertEquals(listOf("2026-12-28", "2026-12-29"), days.map { it.day })
+        assertEquals(66.4, days.last().weightKg, 0.0)
+        assertEquals(ScaleBody.estimate(direct[1], man, -3.0)!!.bodyFatPct, days.last().bodyFatPct!!, 1e-9)
+        assertEquals(ScaleBody.estimate(direct[0], man, -3.0)!!.bodyFatPct, days.first().bodyFatPct!!, 1e-9)
+        // A day weighed only in slippers has a weight and no body fat.
+        assertNull(PersonalKeyMetrics.scaleDays(listOf(weigh("2026-12-29", 7, 66.0, 0)), man, null, utc).single().bodyFatPct)
+        assertTrue(PersonalKeyMetrics.scaleDays(emptyList(), man, null, utc).isEmpty())
+    }
+
+    @Test fun theWeightTileTakesTheNewestOfImportedAndScale() {
+        val scale = listOf(PersonalKeyMetrics.ScaleDay("2026-12-29", 65.8, 13.4))
+        // The reported fault: a new scale weigh-in must replace an older imported weight.
+        assertEquals(65.8, PersonalKeyMetrics.weightKg(66.1, "2026-12-26", scale)!!, 0.0)
+        // Same day: the scale's own reading.
+        assertEquals(65.8, PersonalKeyMetrics.weightKg(66.0, "2026-12-29", scale)!!, 0.0)
+        // A newer import (weighed with the scale's own app since) wins.
+        assertEquals(65.2, PersonalKeyMetrics.weightKg(65.2, "2026-12-30", scale)!!, 0.0)
+        assertEquals(65.8, PersonalKeyMetrics.weightKg(null, null, scale)!!, 0.0)
+        assertEquals(66.1, PersonalKeyMetrics.weightKg(66.1, "2026-12-26", emptyList())!!, 0.0)
+        assertNull(PersonalKeyMetrics.weightKg(null, null, emptyList()))
+        val rows = listOf(com.noop.data.AppleDaily("health-connect", "2026-12-26", weightKg = 66.1), com.noop.data.AppleDaily("health-connect", "2026-12-28", steps = 9000))
+        assertEquals("2026-12-26", PersonalKeyMetrics.weightDay(rows))
+        assertNull(PersonalKeyMetrics.weightDay(emptyList()))
+    }
+
+    @Test fun theBodyFatTileTakesTheNewestOfImportedAndScale() {
+        val imported = listOf(row("2026-12-25", 13.4), row("2026-12-26", 13.6))
+        val scale = listOf(PersonalKeyMetrics.ScaleDay("2026-12-26", 66.1, 13.2), PersonalKeyMetrics.ScaleDay("2026-12-29", 65.8, 13.0), PersonalKeyMetrics.ScaleDay("2026-12-30", 66.0, null))
+        val tile = PersonalKeyMetrics.bodyFat(imported, scale)!!
+        // The reported fault: the newest scale reading shows, with its own day.
+        assertEquals(13.0, tile.percent, 0.0)
+        assertEquals("2026-12-29", tile.day)
+        // The 26th has both, so the scale's own figure is used; the 30th had no body fat and adds nothing.
+        assertEquals(listOf(13.4, 13.2, 13.0), tile.trend)
+        assertEquals(13.0, PersonalKeyMetrics.bodyFat(emptyList(), scale)!!.percent, 0.0)
+    }
+
     @Test fun captionSaysWhenItWasMeasured() {
         val today = java.time.LocalDate.of(2026, 12, 23)
         assertEquals("Today", PersonalKeyMetrics.measuredOn("2026-12-23", today))
@@ -134,5 +181,36 @@ class PersonalKeyMetricsTest {
         assertEquals(BodyProblem.NOTHING_STORED, BodyLogic.diagnose(BodyAccess(true, true, all), boneOnly, 2L).problem)
         assertEquals("1684", BodyLogic.shown(BodyKind.RESTING_ENERGY, 1684.4))
         assertEquals("3.1", BodyLogic.shown(BodyKind.BONE_MASS, 3.1))
+    }
+}
+
+class SleepRestingHrTest {
+    private fun night(day: String, rhr: Int?) = com.noop.data.DailyMetric("strap", day, restingHr = rhr)
+
+    @Test fun theNightsFigureIsTheStoredOneAndUsualIsTheEarlierNights() {
+        val days = (1..10).map { night("2026-12-%02d".format(it), 50 + it % 3) } + night("2026-12-11", 47) + night("2026-12-12", 60)
+        val s = SleepRestingHr.summary(days, "2026-12-11")!!
+        assertEquals(47, s.bpm)
+        // Usual is the ten earlier nights only: the night itself and the later one are left out.
+        assertEquals(10, s.usualNights)
+        assertEquals(51, s.usual)
+        assertEquals(-4, s.difference)
+        assertEquals(47.0, s.trend.last(), 0.0)
+        assertEquals("Your usual over the last 10 nights is 51 bpm. This night was 4 lower.", SleepRestingHr.against(s))
+        assertEquals("Your usual over the last 11 nights is 51 bpm. This night was 9 higher.", SleepRestingHr.against(SleepRestingHr.summary(days, "2026-12-12")!!))
+    }
+
+    @Test fun tooFewEarlierNightsStatesNoUsualAndAMissingNightShowsNothing() {
+        val days = listOf(night("2026-12-01", 52), night("2026-12-02", 53), night("2026-12-03", null), night("2026-12-04", 51))
+        val s = SleepRestingHr.summary(days, "2026-12-04")!!
+        assertEquals(51, s.bpm)
+        assertNull(s.usual)
+        assertNull(SleepRestingHr.against(s))
+        // No figure for that night: nothing is shown, and an earlier night is not passed off as this one.
+        assertNull(SleepRestingHr.summary(days, "2026-12-03"))
+        assertNull(SleepRestingHr.summary(days, "2026-12-05"))
+        assertNull(SleepRestingHr.summary(days, null))
+        assertEquals("Your usual over the last 5 nights is 50 bpm. This night matched it.",
+            SleepRestingHr.against(SleepRestingHr.summary((1..5).map { night("2026-11-0$it", 50) } + night("2026-11-06", 50), "2026-11-06")!!))
     }
 }

@@ -179,10 +179,11 @@ fun MusclesCard(exercise: Exercise, motion: Motion?) {
             RenderedMuscleMap(exercise)
             Legend(colours.main, "Main", exercise.muscles)
             if (exercise.alsoWorks.isNotEmpty()) Legend(colours.also, "Also", exercise.alsoWorks)
-            if (motion != null) {
+            val clip = ExerciseVideos.BY_EXERCISE[exercise.id]
+            if (motion != null || clip != null) {
                 Text("How it moves", style = NoopType.headline, color = Palette.textPrimary)
-                val clip = ExerciseVideos.BY_EXERCISE[exercise.id]
-                if (clip != null) MovingClip(exercise, motion, clip) else MovingFigure(exercise, motion, colours)
+                if (clip != null) MovingClip(exercise, ExerciseVideos.stagesFor(clip, motion), clip)
+                else if (motion != null) MovingFigure(exercise, motion, colours)
                 Text(
                     if (clip != null) "A generated film of a model, checked against the exercise's description. It is not a film of a person."
                     else "A diagram of the path, built from the exercise's description. It is not a film of a person.",
@@ -226,7 +227,7 @@ private fun MovingFigure(exercise: Exercise, motion: Motion, colours: BodyColour
         }
     }
     val stages: @Composable (Modifier) -> Unit = { modifier ->
-        MotionStages(motion, stage, colours, if (paused) "Paused. Tap the figure to play." else "Tap the figure to pause.", modifier)
+        MotionStages(motion.stages, stage, colours, if (paused) "Paused. Tap the figure to play." else "Tap the figure to pause.", modifier)
     }
     // A movement lying along the floor gets the full width; an upright one sits beside its stages.
     if (wide) {
@@ -244,9 +245,9 @@ private fun MovingFigure(exercise: Exercise, motion: Motion, colours: BodyColour
 
 /** The movement's numbered stages with the current one lit. The drawn figure and the film both use it, so they read the same. */
 @Composable
-internal fun MotionStages(motion: Motion, stage: Int, colours: BodyColours, hint: String, modifier: Modifier = Modifier) {
+internal fun MotionStages(stages: List<MotionStage>, stage: Int, colours: BodyColours, hint: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        motion.stages.forEachIndexed { i, s ->
+        stages.forEachIndexed { i, s ->
             val on = i == stage
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(22.dp).clip(CircleShape).background(if (on) colours.main else colours.off), contentAlignment = Alignment.Center) {

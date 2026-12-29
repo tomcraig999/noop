@@ -214,18 +214,24 @@ class StrengthMotionTest {
         assertTrue("exercises with a watch line: $withWatch", withWatch >= 40)
     }
 
-    @Test fun everyFilmBelongsToAnExerciseWithAMovementAndItsFileIsThere() {
-        assertEquals(setOf("One-Arm_Kettlebell_Swings", "Pushups", "Bodyweight_Walking_Lunge", "Goblet_Squat", "Bodyweight_Squat", "Dumbbell_Squat", "Split_Squat_with_Dumbbells"), ExerciseVideos.BY_EXERCISE.keys)
+    @Test fun everyFilmHasAStageListItsFileIsThereAndItsTrackLightsEveryStage() {
+        assertEquals(
+            setOf("One-Arm_Kettlebell_Swings", "Pushups", "Bodyweight_Walking_Lunge", "Goblet_Squat", "Bodyweight_Squat", "Dumbbell_Squat", "Split_Squat_with_Dumbbells", "Pullups"),
+            ExerciseVideos.BY_EXERCISE.keys,
+        )
         for ((id, clip) in ExerciseVideos.BY_EXERCISE) {
-            assertTrue("$id has no movement", motions.containsKey(id))
+            // A film is shown with the drawn movement's stages, or its own when the exercise has no drawn movement. Never both, never neither.
+            assertTrue("$id needs exactly one stage list", motions.containsKey(id) != clip.stages.isNotEmpty())
+            val stages = ExerciseVideos.stagesFor(clip, motions[id])
+            assertTrue("$id stages end at 1 and rise", stages.last().to == 1.0 && stages.zipWithNext().all { (a, b) -> a.to < b.to })
             val found = listOf("src/main/res/raw/${clip.file}", "app/src/main/res/raw/${clip.file}").map { File(it) }.firstOrNull { it.exists() }
             assertTrue("${clip.file} is missing", found != null && found.length() > 50_000)
             assertTrue(id, clip.aspect in 0.3f..3f)
-            // The track must take the stage list through the whole movement: first stage and last stage both get lit.
             assertTrue("$id track", clip.track.length >= 16 && clip.track.all { it in '0'..'9' })
-            val lit = (0 until 200).map { motions.getValue(id).stageAt(clip.progressAt(it / 200.0)) }.toSet()
-            assertEquals("$id lights every stage", motions.getValue(id).stages.indices.toSet(), lit)
+            val lit = (0 until 200).map { stageIndex(stages, clip.progressAt(it / 200.0)) }.toSet()
+            assertEquals("$id lights every stage", stages.indices.toSet(), lit)
         }
+        assertEquals("only the pull-up film has sound", setOf("Pullups"), ExerciseVideos.BY_EXERCISE.filterValues { it.sound }.keys)
     }
 
     @Test fun aFilmsProgressFollowsItsTrackAndWrapsAtTheLoop() {

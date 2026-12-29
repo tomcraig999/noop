@@ -1,5 +1,6 @@
 package com.noop.personal
 
+import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.net.Uri
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,11 +28,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.noop.R
+import com.noop.ui.NoopType
+import com.noop.ui.Palette
 
 /**
  * Short looping clips of the rendered figure doing an exercise, for the exercises that have one.
@@ -44,8 +49,18 @@ object ExerciseVideos {
      * over height, and where the figure is in the repetition through the clip. The track is one digit
      * per equal slice of the clip, 0 at the movement's start position and 9 at its far end, measured
      * from the clip's own frames, so the stage list beside the film follows what the film shows.
+     *
+     * [stages] is set only for an exercise that has no drawn movement, so the film brings its own list.
+     * [sound] is true when the clip carries a sound track; it plays only if the user turns sound on.
      */
-    class Clip(val resource: Int, val file: String, val aspect: Float, val track: String) {
+    class Clip(
+        val resource: Int,
+        val file: String,
+        val aspect: Float,
+        val track: String,
+        val stages: List<MotionStage> = emptyList(),
+        val sound: Boolean = false,
+    ) {
         /** The movement's progress, 0 to 1, at [fraction] of the way through the clip; the clip loops, so the track wraps. */
         fun progressAt(fraction: Double): Double {
             if (track.isEmpty()) return 0.0
@@ -65,13 +80,38 @@ object ExerciseVideos {
         "Bodyweight_Squat" to Clip(R.raw.move_bodyweight_squat, "move_bodyweight_squat.mp4", 440f / 866f, "8876410000012457899987542111112346789998"),
         "Dumbbell_Squat" to Clip(R.raw.move_dumbbell_squat, "move_dumbbell_squat.mp4", 480f / 848f, "8876421000012457899997631000123467899998"),
         "Split_Squat_with_Dumbbells" to Clip(R.raw.move_split_squat, "move_split_squat.mp4", 520f / 700f, "7653210000124689998754211111245789999887"),
+        "Pullups" to Clip(
+            R.raw.move_pullup, "move_pullup.mp4", 604f / 640f, "1110001123456678998877888765332211000000",
+            stages = listOf(
+                MotionStage(0.2, "Hang", "Dead hang, arms straight, hands a little wider than your shoulders."),
+                MotionStage(0.85, "Pull", "Shoulders down first, then drive your elbows to your ribs. No swinging."),
+                MotionStage(1.0, "Top", "Chin over the bar, then lower slowly until your arms are straight."),
+            ),
+            sound = true,
+        ),
     )
+
+    /** The stage list a film is shown with: the drawn movement's when there is one, else the film's own. */
+    fun stagesFor(clip: Clip, motion: Motion?): List<MotionStage> = motion?.stages ?: clip.stages
+
+    private const val PREFS = "personal_ui"
+    private const val SOUND = "film_sound"
+
+    /** Whether films with a sound track play it. Off until the user turns it on, then remembered. */
+    fun soundOn(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SOUND, false)
+
+    fun setSoundOn(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SOUND, on).apply()
+    }
 }
 
-/** The clip beside the movement's stages: tap to pause. The clip is silent and loops for as long as it is on screen. */
+/** The clip beside the movement's stages: tap to pause. It loops for as long as it is on screen, and is silent unless it has a sound track and sound is on. */
 @Composable
-fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
+fun MovingClip(exercise: Exercise, stageList: List<MotionStage>, film: ExerciseVideos.Clip) {
     val clip = film.resource
+    val context = LocalContext.current
+    var sound by remember { mutableStateOf(ExerciseVideos.soundOn(context)) }
+    val volume = if (film.sound && sound) 1f else 0f
     var paused by remember(clip) { mutableStateOf(false) }
     val holder = remember(clip) { arrayOfNulls<MediaPlayer>(1) }
     DisposableEffect(clip) {
@@ -89,7 +129,7 @@ fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
             }
         }
     }
-    val stage = motion.stageAt(film.progressAt(fraction.toDouble()))
+    val stage = stageIndex(stageList, film.progressAt(fraction.toDouble()))
     val colours = bodyColours()
     val player: @Composable (Modifier) -> Unit = { shape ->
         // Keyed on the clip, so moving to another exercise builds a fresh player and does not keep showing the last film.
@@ -111,7 +151,7 @@ fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
                                     setDataSource(context, Uri.parse("android.resource://${context.packageName}/$clip"))
                                     setSurface(Surface(texture))
                                     isLooping = true
-                                    setVolume(0f, 0f)
+                                    setVolume(volume, volume)
                                     setOnPreparedListener { it.start() }
                                     prepareAsync()
                                 }
@@ -133,7 +173,22 @@ fun MovingClip(exercise: Exercise, motion: Motion, film: ExerciseVideos.Clip) {
         }
     }
     val stages: @Composable (Modifier) -> Unit = { side ->
-        MotionStages(motion, stage, colours, if (paused) "Paused. Tap the film to play." else "Tap the film to pause.", side)
+        Column(side, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MotionStages(stageList, stage, colours, if (paused) "Paused. Tap the film to play." else "Tap the film to pause.")
+            if (film.sound) {
+                Text(
+                    if (sound) "Sound is on. Tap to turn it off." else "Sound is off. Tap to turn it on.",
+                    style = NoopType.caption,
+                    color = Palette.accent,
+                    modifier = Modifier.clickable(onClickLabel = if (sound) "Turn sound off" else "Turn sound on") {
+                        sound = !sound
+                        ExerciseVideos.setSoundOn(context, sound)
+                        val v = if (sound) 1f else 0f
+                        holder[0]?.let { runCatching { it.setVolume(v, v) } }
+                    },
+                )
+            }
+        }
     }
     // A movement lying along the floor gets the full width with its stages underneath; an upright one sits beside them.
     if (film.aspect > 1.2f) {

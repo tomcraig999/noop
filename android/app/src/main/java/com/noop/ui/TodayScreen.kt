@@ -874,10 +874,14 @@ fun TodayScreen(
     var weightKg by remember { mutableStateOf<Double?>(null) }
     val weightFromHealthConnect = ProfileStore.from(context).useHealthConnectWeight
     LaunchedEffect(days, weightFromHealthConnect) {
-        weightKg = latestWeightKg(
-            viewModel.repo.appleDaily("apple-health", "0000-01-01", "9999-12-31"),
-            viewModel.repo.appleDaily("health-connect", "0000-01-01", "9999-12-31"),
-            healthConnectOnly = weightFromHealthConnect,
+        val appleWeights = viewModel.repo.appleDaily("apple-health", "0000-01-01", "9999-12-31")
+        val healthConnectWeights = viewModel.repo.appleDaily("health-connect", "0000-01-01", "9999-12-31")
+        val imported = latestWeightKg(appleWeights, healthConnectWeights, healthConnectOnly = weightFromHealthConnect)
+        // Fork-only: a weigh-in read from the scale through NOOP counts too, and wins when it is the newest.
+        weightKg = com.noop.personal.PersonalKeyMetrics.weightKg(
+            imported,
+            com.noop.personal.PersonalKeyMetrics.weightDay(if (weightFromHealthConnect) healthConnectWeights else appleWeights + healthConnectWeights),
+            com.noop.personal.PersonalKeyMetrics.scaleDays(context),
         )
     }
 
@@ -887,6 +891,7 @@ fun TodayScreen(
         bodyFat = com.noop.personal.PersonalKeyMetrics.bodyFat(
             viewModel.repo.metricSeries("health-connect", "body_fat", "0000-00-00", "9999-99-99") +
                 viewModel.repo.metricSeries("apple-health", "body_fat", "0000-00-00", "9999-99-99"),
+            com.noop.personal.PersonalKeyMetrics.scaleDays(context),   // Fork-only: the scale's own weigh-ins
         )
     }
 

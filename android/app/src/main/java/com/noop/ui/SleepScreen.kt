@@ -920,6 +920,8 @@ fun SleepScreen(
                         allSleeps = sleeps,
                         onTrim = personalApplySleepTimes,
                     )
+                    // Fork-only: the night's resting heart rate, the same stored figure as Today's Rest HR tile.
+                    com.noop.personal.SleepRestingHrCard(days, night?.dayKey ?: days.lastOrNull()?.day)
                     }
                     }
                 }

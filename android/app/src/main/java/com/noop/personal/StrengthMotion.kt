@@ -42,6 +42,10 @@ data class FigurePose(
     val turn: Double,
 )
 
+/** Which stage is lit at progress [p]: the first whose end has not been passed, else the last. */
+fun stageIndex(stages: List<MotionStage>, p: Double): Int =
+    stages.indexOfFirst { p <= it.to + 1e-9 }.let { if (it < 0) stages.lastIndex else it }
+
 class Motion(
     val id: String,
     /** The library exercises this movement is shown for. */
@@ -83,7 +87,7 @@ class Motion(
         }
     }
 
-    fun stageAt(p: Double): Int = stages.indexOfFirst { p <= it.to + 1e-9 }.let { if (it < 0) stages.lastIndex else it }
+    fun stageAt(p: Double): Int = stageIndex(stages, p)
 
     private fun values(p: Double): Map<String, DoubleArray> {
         val clamped = p.coerceIn(0.0, 1.0)
