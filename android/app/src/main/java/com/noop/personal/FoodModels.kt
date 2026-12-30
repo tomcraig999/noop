@@ -279,40 +279,62 @@ object FoodLogic {
      */
     private const val PORRIDGE_REST =
         "half a cup of water, a quarter cup of unsweetened soy milk, a quarter teaspoon of cinnamon, 2 tbsp wheat germ, " +
-            "1 tbsp flaxseed, 1 tsp dried parsley, 1 tbsp walnuts, 1 tsp beetroot powder, 1 tsp pomegranate, 1 tbsp raisins"
+            "1 tbsp flaxseed, 1 tsp dried parsley, 1 tbsp walnuts, 1 tsp beetroot powder, 1 tsp pomegranate, 1 tbsp raisins, " +
+            "5 strawberries, a quarter cup of blueberries, half a cup of caldo verde greens"
     private const val TABLES = "Energy, protein, carbs, fat and fibre worked out from standard food tables for the recipe as written. The finer breakdown is an AI estimate from typical food composition, for the raw ingredients."
+
+    /**
+     * Figures a starting dish had in an earlier build. A stored copy that still carries one of these has
+     * not been edited by the wearer, so it is brought up to the current recipe; an edited one is left alone.
+     */
+    val SEED_BEFORE: Map<String, List<Macros>> = mapOf(
+        // Before the strawberries, blueberries and greens were added (builds 54 to 58).
+        "seed-amaranth-porridge" to listOf(Macros(397.0, 15.4, 54.7, 15.0, 10.2)),
+        "seed-oat-groat-porridge" to listOf(Macros(398.0, 16.7, 53.9, 14.8, 11.9)),
+    )
+
+    /** A stored dish brought up to date with its starting recipe, when it is an unedited earlier version of it. Photos and slots are kept. */
+    fun refreshed(stored: Dish): Dish {
+        val seed = SEED.firstOrNull { it.id == stored.id } ?: return stored
+        return when {
+            SEED_BEFORE[stored.id].orEmpty().any { it == stored.macros } ->
+                stored.copy(macros = seed.macros, description = seed.description, basis = seed.basis, detail = seed.detail)
+            stored.detail.isEmpty() -> stored.copy(detail = seed.detail)
+            else -> stored
+        }
+    }
 
     val SEED: List<Dish> = listOf(
         Dish(
             "seed-amaranth-porridge", "Amaranth porridge", setOf(FoodSlot.BREAKFAST),
-            Macros(kcal = 397.0, protein = 15.4, carbs = 54.7, fat = 15.0, fibre = 10.2),
+            Macros(kcal = 449.0, protein = 17.1, carbs = 66.2, fat = 15.8, fibre = 13.7),
             description = "A quarter cup of amaranth, pressure cooked, with $PORRIDGE_REST.", basis = TABLES,
             detail = mapOf(
-                "histidine_g" to 0.39, "isoleucine_g" to 0.62, "leucine_g" to 0.94, "lysine_g" to 0.79,
-                "methionine_cysteine_g" to 0.54, "phenylalanine_tyrosine_g" to 1.11, "threonine_g" to 0.58, "tryptophan_g" to 0.19,
-                "valine_g" to 0.73, "saturated_g" to 1.9, "monounsaturated_g" to 2.7, "polyunsaturated_g" to 9.0,
-                "omega3_g" to 3.03, "omega6_g" to 5.9, "sugars_g" to 9.0, "vitamin_a_ug" to 50.0,
-                "thiamin_mg" to 0.51, "riboflavin_mg" to 0.24, "niacin_mg" to 1.75, "vitamin_b6_mg" to 0.58,
-                "folate_ug" to 110.0, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 2.6, "vitamin_d_ug" to 0.6,
-                "vitamin_e_mg" to 3.0, "vitamin_k_ug" to 9.2, "calcium_mg" to 186.0, "iron_mg" to 6.3,
-                "magnesium_mg" to 220.0, "zinc_mg" to 3.9, "potassium_mg" to 648.0, "selenium_ug" to 21.8,
-                "iodine_ug" to 5.0, "salt_g" to 0.05,
+                "histidine_g" to 0.42, "isoleucine_g" to 0.71, "leucine_g" to 1.06, "lysine_g" to 0.88,
+                "methionine_cysteine_g" to 0.58, "phenylalanine_tyrosine_g" to 1.24, "threonine_g" to 0.65, "tryptophan_g" to 0.21,
+                "valine_g" to 0.81, "saturated_g" to 1.98, "monounsaturated_g" to 2.78, "polyunsaturated_g" to 9.38,
+                "omega3_g" to 3.22, "omega6_g" to 6.08, "sugars_g" to 15.96, "vitamin_a_ug" to 133.65,
+                "thiamin_mg" to 0.58, "riboflavin_mg" to 0.39, "niacin_mg" to 2.54, "vitamin_b6_mg" to 0.68,
+                "folate_ug" to 147.7, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 73.22, "vitamin_d_ug" to 0.6,
+                "vitamin_e_mg" to 3.61, "vitamin_k_ug" to 150.26, "calcium_mg" to 284.18, "iron_mg" to 7.19,
+                "magnesium_mg" to 241.24, "zinc_mg" to 4.18, "potassium_mg" to 886.61, "selenium_ug" to 22.38,
+                "iodine_ug" to 5.0, "salt_g" to 0.1,
             ),
         ),
         Dish(
             "seed-oat-groat-porridge", "Oat groat porridge", setOf(FoodSlot.BREAKFAST),
-            Macros(kcal = 398.0, protein = 16.7, carbs = 53.9, fat = 14.8, fibre = 11.9),
+            Macros(kcal = 450.0, protein = 18.4, carbs = 65.4, fat = 15.6, fibre = 15.4),
             description = "A quarter cup of oat groats, pressure cooked, with $PORRIDGE_REST.", basis = TABLES,
             detail = mapOf(
-                "histidine_g" to 0.39, "isoleucine_g" to 0.67, "leucine_g" to 1.16, "lysine_g" to 0.75,
-                "methionine_cysteine_g" to 0.63, "phenylalanine_tyrosine_g" to 1.27, "threonine_g" to 0.59, "tryptophan_g" to 0.22,
-                "valine_g" to 0.86, "saturated_g" to 1.8, "monounsaturated_g" to 3.2, "polyunsaturated_g" to 9.2,
-                "omega3_g" to 3.1, "omega6_g" to 6.0, "sugars_g" to 9.6, "vitamin_a_ug" to 15.0,
-                "thiamin_mg" to 0.67, "riboflavin_mg" to 0.21, "niacin_mg" to 1.89, "vitamin_b6_mg" to 0.35,
-                "folate_ug" to 91.0, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 1.5, "vitamin_d_ug" to 0.6,
-                "vitamin_e_mg" to 3.1, "vitamin_k_ug" to 9.8, "calcium_mg" to 147.0, "iron_mg" to 4.9,
-                "magnesium_mg" to 177.0, "zinc_mg" to 4.3, "potassium_mg" to 571.0, "selenium_ug" to 28.0,
-                "iodine_ug" to 2.0, "salt_g" to 0.05,
+                "histidine_g" to 0.42, "isoleucine_g" to 0.76, "leucine_g" to 1.28, "lysine_g" to 0.84,
+                "methionine_cysteine_g" to 0.67, "phenylalanine_tyrosine_g" to 1.4, "threonine_g" to 0.66, "tryptophan_g" to 0.24,
+                "valine_g" to 0.94, "saturated_g" to 1.88, "monounsaturated_g" to 3.28, "polyunsaturated_g" to 9.58,
+                "omega3_g" to 3.29, "omega6_g" to 6.18, "sugars_g" to 16.56, "vitamin_a_ug" to 98.65,
+                "thiamin_mg" to 0.74, "riboflavin_mg" to 0.36, "niacin_mg" to 2.68, "vitamin_b6_mg" to 0.45,
+                "folate_ug" to 128.7, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 72.12, "vitamin_d_ug" to 0.6,
+                "vitamin_e_mg" to 3.71, "vitamin_k_ug" to 150.86, "calcium_mg" to 245.18, "iron_mg" to 5.79,
+                "magnesium_mg" to 198.24, "zinc_mg" to 4.58, "potassium_mg" to 809.61, "selenium_ug" to 28.58,
+                "iodine_ug" to 2.0, "salt_g" to 0.1,
             ),
         ),
         // A fifth of the batch. Taken as: a medium cauliflower (about 590 g) and broccoli head (about 450 g),

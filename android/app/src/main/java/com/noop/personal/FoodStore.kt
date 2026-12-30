@@ -31,9 +31,8 @@ class FoodStore(context: Context) {
             prefs.edit().putString("dishes", FoodLogic.encodeDishes(FoodLogic.SEED + FoodLogic.decodeDishes(prefs.getString("dishes", null))))
                 .putBoolean("seeded", true).apply()
         }
-        // A starting dish saved before the finer breakdown existed picks it up here; a dish the wearer made is left alone.
-        val seeds = FoodLogic.SEED.associateBy { it.id }
-        return FoodLogic.decodeDishes(prefs.getString("dishes", null)).map { d -> if (d.detail.isEmpty()) seeds[d.id]?.let { d.copy(detail = it.detail) } ?: d else d }
+        // A starting dish saved by an earlier build is brought up to its current recipe, unless the wearer edited it.
+        return FoodLogic.decodeDishes(prefs.getString("dishes", null)).map { FoodLogic.refreshed(it) }
     }
 
     fun save(dish: Dish) {

@@ -49,8 +49,8 @@ class FoodTest {
         )
         val day = FoodLogic.day(entries, "2026-12-30", utc)
         assertEquals(2, day.entries.size)
-        assertEquals(397.0 + 196.0 * 1.5, day.total.kcal, 1e-9)
-        assertEquals(15.4 + 14.1 * 1.5, day.total.protein, 1e-9)
+        assertEquals(porridge.macros.kcal + 196.0 * 1.5, day.total.kcal, 1e-9)
+        assertEquals(porridge.macros.protein + 14.1 * 1.5, day.total.protein, 1e-9)
         assertTrue(FoodLogic.day(entries, "2026-12-28", utc).entries.isEmpty())
         assertNull(FoodLogic.day(emptyList(), "2026-12-30", utc).split)
     }
@@ -205,8 +205,8 @@ class FoodTest {
         assertEquals(1, food.length())   // the November day is before the cutoff
         val day = food.getJSONObject(0)
         assertEquals("2026-12-30", day.getString("day"))
-        assertEquals(593L, day.getLong("kcal"))
-        assertEquals(29.5, day.getDouble("protein_g"), 1e-9)
+        assertEquals(Math.round(porridge.macros.kcal + 196.0), day.getLong("kcal"))
+        assertEquals(porridge.macros.protein + 14.1, day.getDouble("protein_g"), 0.051)
         assertEquals(100, day.getInt("protein_pct_of_energy") + day.getInt("carbs_pct_of_energy") + day.getInt("fat_pct_of_energy"))
         val first = day.getJSONArray("items").getJSONObject(0)
         assertEquals("08:10", first.getString("time"))
@@ -244,7 +244,7 @@ class FoodTest {
         assertEquals(4.0, entry.macros.protein, 1e-9)
         // It joins the day's total with breakfast and lunch.
         val day = FoodLogic.day(listOf(FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 8)), FoodLogic.entry(soup, FoodSlot.LUNCH, 1.0, at("2026-12-30", 13)), entry), "2026-12-30", utc)
-        assertEquals(397.0 + 196.0 + 215.0, day.total.kcal, 1e-9)
+        assertEquals(porridge.macros.kcal + 196.0 + 215.0, day.total.kcal, 1e-9)
         // Quarter steps between a quarter and six portions.
         assertEquals(0.75, FoodLogic.stepAmount(1.0, up = false), 0.0)
         assertEquals(FoodLogic.MIN_AMOUNT, FoodLogic.stepAmount(0.25, up = false), 0.0)
@@ -357,5 +357,22 @@ class FoodTest {
         assertEquals(NutrientGroup.FAT, FoodLogic.ringSector(-50f, 0f, shares))         // left-hand side, 270 degrees
         assertEquals(NutrientGroup.FAT, FoodLogic.ringSector(-5f, -50f, shares))        // just left of straight up
         assertNull(FoodLogic.ringSector(10f, 10f, null))
+    }
+
+    @Test fun thePorridgeRecipesIncludeTheBerriesAndGreensAndAnUneditedStoredCopyIsBroughtUpToDate() {
+        // 5 strawberries (60 g), a quarter cup of blueberries (37 g) and half a cup of greens (34 g) add about 52 kcal.
+        assertEquals(449.0, porridge.macros.kcal, 0.0)
+        assertEquals(450.0, FoodLogic.SEED[1].macros.kcal, 0.0)
+        assertTrue(porridge.description.contains("5 strawberries, a quarter cup of blueberries, half a cup of caldo verde greens"))
+        assertTrue("the berries and greens bring vitamin C", porridge.detail.getValue("vitamin_c_mg") > 60)
+        assertTrue("the greens bring vitamin K", porridge.detail.getValue("vitamin_k_ug") > 130)
+        // A copy saved by an earlier build, untouched: it becomes the current recipe and keeps its photo.
+        val stored = porridge.copy(macros = Macros(397.0, 15.4, 54.7, 15.0, 10.2), description = "old", detail = emptyMap(), photos = listOf("/p.jpg"))
+        assertEquals(porridge.copy(photos = listOf("/p.jpg")), FoodLogic.refreshed(stored))
+        // One the wearer changed (different figures) keeps their figures.
+        val edited = porridge.copy(macros = Macros(420.0, 16.0, 60.0, 15.0, 11.0), description = "mine")
+        assertEquals(edited, FoodLogic.refreshed(edited))
+        // A dish of the wearer's own is never touched.
+        assertEquals(yoghurt, FoodLogic.refreshed(yoghurt))
     }
 }
