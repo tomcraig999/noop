@@ -14,6 +14,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -84,8 +87,24 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
     }
 
     val goals = remember(version) { store.goals() }
+    val today = LocalDate.now().toString()
+    val foodDay = FoodLogic.day(entries, today, zone)
+    // Supplements ticked on My Day today, each with what one dose contains if that has been worked out.
+    val stack = remember(version) { MyDayStore.get(context).config().supplements }
+    val known = remember(version) { store.supplementContents() }
+    val taken = remember(version) { MyDayStore.get(context).takenOn(today) }
+    val detail = remember(version, foodDay) {
+        FoodNutrients.day(foodDay.entries, dishes, stack.filter { it.id in taken }.map { it.name to FoodNutrients.contentFor(it, known) })
+    }
     FoodTodayCard(
-        FoodLogic.day(entries, LocalDate.now().toString(), zone), dishes, weight, goals,
+        foodDay, dishes, weight, goals,
+        breakdown = { group ->
+            NutrientPanel(
+                group = group, total = foodDay.total, detail = detail, weightKg = weight, store = store, stack = stack, known = known,
+                missingDishes = dishes.filter { d -> d.detail.isEmpty() && foodDay.entries.any { it.dishId == d.id } },
+                onChanged = { version++ },
+            )
+        },
         onGoals = { store.saveGoals(it); version++ },
         onRemove = { store.remove(it); version++ },
         onRetime = { entry, minute ->
@@ -114,9 +133,13 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
 @Composable
 private fun FoodTodayCard(
     day: FoodDay, dishes: List<Dish>, weightKg: Double?, goals: FoodGoals,
+    breakdown: @Composable (NutrientGroup) -> Unit,
     onGoals: (FoodGoals) -> Unit, onRemove: (FoodEntry) -> Unit, onRetime: (FoodEntry, Int) -> Unit,
 ) {
     var editGoals by remember { mutableStateOf(false) }
+    // Which part of the ring is opened up underneath it; tapping the same part again closes it.
+    var open by remember { mutableStateOf<NutrientGroup?>(null) }
+    val toggle: (NutrientGroup) -> Unit = { open = if (open == it) null else it }
     val context = LocalContext.current
     val zone = remember { ZoneId.systemDefault() }
     NoopCard {
@@ -128,15 +151,17 @@ private fun FoodTodayCard(
                 val t = day.total
                 val split = day.split
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    EnergyRing(t, split)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                        MacroLine("Protein", t.protein, split?.first, FoodColours.protein())
-                        MacroLine("Carbs", t.carbs, split?.second, FoodColours.carbs())
-                        MacroLine("Fat", t.fat, split?.third, FoodColours.fat())
-                        MacroLine("Fibre", t.fibre, null, null)
+                    EnergyRing(t, split, onTap = toggle)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                        MacroLine("Protein", t.protein, split?.first, FoodColours.protein(), open == NutrientGroup.PROTEIN) { toggle(NutrientGroup.PROTEIN) }
+                        MacroLine("Carbs", t.carbs, split?.second, FoodColours.carbs(), open == NutrientGroup.CARBS) { toggle(NutrientGroup.CARBS) }
+                        MacroLine("Fat", t.fat, split?.third, FoodColours.fat(), open == NutrientGroup.FAT) { toggle(NutrientGroup.FAT) }
+                        MacroLine("Vitamins", null, null, null, open == NutrientGroup.VITAMINS) { toggle(NutrientGroup.VITAMINS) }
+                        MacroLine("Minerals", null, null, null, open == NutrientGroup.MINERALS) { toggle(NutrientGroup.MINERALS) }
                     }
                 }
-                if (split != null) Text("The ring and the percentages show each one's share of the day's energy.", style = NoopType.caption, color = Palette.textTertiary)
+                Text("Tap a part of the ring, or a line beside it, to see what is inside. Fibre today: ${FoodLogic.whole(t.fibre)} g.", style = NoopType.caption, color = Palette.textTertiary)
+                open?.let { breakdown(it) }
                 for (g in FoodLogic.progress(t, goals)) GoalBar(g)
                 FoodLogic.proteinPerKg(t, weightKg)?.let { perKg ->
                     Text("Protein so far is %.1f g per kg of your body weight.".format(perKg), style = NoopType.caption, color = Palette.textSecondary)
@@ -195,12 +220,18 @@ private object FoodColours {
 
 /** A ring split by where the day's energy came from, with the day's kcal in the middle. */
 @Composable
-private fun EnergyRing(total: Macros, split: Triple<Int, Int, Int>?) {
+private fun EnergyRing(total: Macros, split: Triple<Int, Int, Int>?, onTap: (NutrientGroup) -> Unit) {
     val colours = listOf(FoodColours.protein(), FoodColours.carbs(), FoodColours.fat())
     val empty = Palette.surfaceInset
     val shares = split?.let { listOf(it.first, it.second, it.third) }
     val described = shares?.let { "Energy today: protein ${it[0]} percent, carbohydrate ${it[1]} percent, fat ${it[2]} percent." } ?: "No energy logged."
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(132.dp).semantics { contentDescription = described }) {
+    val tap = Modifier.pointerInput(shares) {
+        detectTapGestures { at ->
+            val group = FoodLogic.ringSector(at.x - size.width / 2f, at.y - size.height / 2f, shares)
+            if (group != null) onTap(group)
+        }
+    }
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(132.dp).semantics { contentDescription = described }.then(tap)) {
         Canvas(Modifier.size(132.dp)) {
             val width = 16.dp.toPx()
             val inset = width / 2
@@ -227,11 +258,117 @@ private fun EnergyRing(total: Macros, split: Triple<Int, Int, Int>?) {
 }
 
 @Composable
-private fun MacroLine(label: String, grams: Double, percent: Int?, colour: Color?) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun MacroLine(label: String, grams: Double?, percent: Int?, colour: Color?, open: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).clickable(onClickLabel = "Show what is in $label", onClick = onClick),
+    ) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(colour ?: Palette.surfaceInset))
-        Text(label, style = NoopType.subhead, color = Palette.textPrimary, modifier = Modifier.weight(1f))
-        Text("${FoodLogic.whole(grams)} g" + (percent?.let { " · $it%" } ?: ""), style = NoopType.subhead, color = Palette.textSecondary)
+        Text(label, style = NoopType.subhead.copy(fontWeight = if (open) FontWeight.SemiBold else FontWeight.Normal), color = Palette.textPrimary, modifier = Modifier.weight(1f))
+        Text((grams?.let { "${FoodLogic.whole(it)} g" } ?: "") + (percent?.let { " · $it%" } ?: "") + if (open) "  ▾" else "  ▸", style = NoopType.subhead, color = Palette.textSecondary)
+    }
+}
+
+/** What is inside one part of the ring: each nutrient's total for the day, the part from supplements, and a bar against a published reference where there is one. */
+@Composable
+private fun NutrientPanel(
+    group: NutrientGroup, total: Macros, detail: DayDetail, weightKg: Double?, store: FoodStore, stack: List<Supplement>,
+    known: Map<String, SupplementContent>, missingDishes: List<Dish>, onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val ai = remember { FoodEstimator.provider(context) }
+    val colour = when (group) {
+        NutrientGroup.PROTEIN -> FoodColours.protein()
+        NutrientGroup.CARBS -> FoodColours.carbs()
+        NutrientGroup.FAT -> FoodColours.fat()
+        else -> Palette.accent
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.surfaceInset).padding(12.dp)) {
+        Text(group.title, style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
+        when (group) {
+            NutrientGroup.PROTEIN -> Text("Total protein today: ${FoodLogic.whole(total.protein)} g.", style = NoopType.caption, color = Palette.textSecondary)
+            NutrientGroup.FAT -> Text("Total fat today: ${FoodLogic.whole(total.fat)} g.", style = NoopType.caption, color = Palette.textSecondary)
+            NutrientGroup.CARBS -> Text("Total carbohydrate today: ${FoodLogic.whole(total.carbs)} g, with ${FoodLogic.whole(total.fibre)} g of fibre.", style = NoopType.caption, color = Palette.textSecondary)
+            else -> {}
+        }
+        for (n in FoodNutrients.of(group)) {
+            val value = detail.totals[n.key] ?: 0.0
+            val fromSupplements = detail.fromSupplements[n.key] ?: 0.0
+            val reference = FoodNutrients.reference(n, weightKg)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text(n.label, style = NoopType.caption, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                    Text(
+                        FoodNutrients.format(value, n.unit) + (reference?.let { " · ${Math.round(value / it * 100)}% of ${FoodNutrients.format(it, n.unit)}" } ?: ""),
+                        style = NoopType.caption, color = Palette.textSecondary,
+                    )
+                }
+                if (reference != null) {
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Palette.surfaceBase)) {
+                        Box(Modifier.fillMaxWidth((value / reference).coerceIn(0.0, 1.0).toFloat()).height(5.dp).clip(RoundedCornerShape(3.dp)).background(colour))
+                    }
+                }
+                if (fromSupplements > 0) Text("${FoodNutrients.format(fromSupplements, n.unit)} of that from supplements.", style = NoopType.caption, color = Palette.textTertiary)
+            }
+        }
+        Text(FoodNutrients.referenceSource(group), style = NoopType.caption, color = Palette.textTertiary)
+        Text("These finer figures are estimates from typical food composition and are rougher than the calories and grams above.", style = NoopType.caption, color = Palette.textTertiary)
+
+        if (detail.foodsWithout.isNotEmpty()) {
+            Text("Not counted yet: ${detail.foodsWithout.joinToString(", ")}. ${if (detail.foodsWithout.size == 1) "It has" else "They have"} no breakdown.", style = NoopType.caption, color = Palette.textSecondary)
+            if (missingDishes.isNotEmpty()) {
+                NoopButton(text = if (busy) "Working it out…" else "Work out the missing breakdowns", kind = NoopButtonKind.Secondary, fullWidth = true, enabled = !busy) {
+                    busy = true; message = null
+                    scope.launch {
+                        var failed: String? = null
+                        for (dish in missingDishes) {
+                            FoodEstimator.estimate(context, dish.name, dish.description.ifBlank { "One portion with ${FoodLogic.line(dish.macros)}." }, dish.store, dish.photos)
+                                // The dish keeps its own calories and grams; only the finer figures are taken, and only those that fit them.
+                                .onSuccess { e -> store.save(dish.copy(detail = FoodNutrients.sane(e.detail, dish.macros, FoodNutrients.FOOD_MAX_TIMES))) }
+                                .onFailure { failed = it.message }
+                        }
+                        busy = false
+                        message = failed
+                        onChanged()
+                    }
+                }
+            }
+        }
+
+        if (stack.isNotEmpty()) {
+            val unknown = stack.filter { FoodNutrients.contentFor(it, known) == null }
+            if (detail.supplementsWithout.isNotEmpty()) {
+                Text("Ticked today but not counted: ${detail.supplementsWithout.joinToString(", ")}.", style = NoopType.caption, color = Palette.textSecondary)
+            }
+            if (unknown.isNotEmpty()) {
+                NoopButton(text = if (busy) "Working it out…" else "Work out what my supplements contain", kind = NoopButtonKind.Secondary, fullWidth = true, enabled = !busy) {
+                    busy = true; message = null
+                    scope.launch {
+                        FoodEstimator.supplements(context, stack)
+                            .onSuccess { store.saveSupplementContents(it) }
+                            .onFailure { message = it.message }
+                        busy = false
+                        onChanged()
+                    }
+                }
+            } else {
+                Text("Supplements are counted on the days you tick them on My Day. What one dose of each was taken to contain:", style = NoopType.caption, color = Palette.textSecondary)
+                for (s in stack) known[s.id]?.let { c ->
+                    Text("${s.name}: ${c.basis.ifBlank { "nothing from this list" }}", style = NoopType.caption, color = Palette.textTertiary)
+                }
+            }
+        }
+        if (detail.foodsWithout.isNotEmpty() || (stack.isNotEmpty() && stack.any { FoodNutrients.contentFor(it, known) == null })) {
+            Text(
+                (ai?.let { "Working these out sends the dish's name, description and photos, or your supplements' names and doses, to ${it.displayName}, the service your AI Coach uses. " }
+                    ?: "Working these out needs the AI Coach to have a key saved. ") + "Only when you tap the button.",
+                style = NoopType.caption, color = Palette.textTertiary,
+            )
+        }
+        message?.let { Text(it, style = NoopType.caption, color = Palette.textSecondary) }
     }
 }
 
@@ -387,6 +524,7 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
     var slots by remember(key) { mutableStateOf(original?.slots ?: setOf(FoodSlot.SNACK)) }
     var photos by remember(key) { mutableStateOf(original?.photos.orEmpty()) }
     var basis by remember(key) { mutableStateOf(original?.basis.orEmpty()) }
+    var detail by remember(key) { mutableStateOf(original?.detail.orEmpty()) }
     fun text(v: Double?) = v?.let { if (it % 1.0 == 0.0) it.toInt().toString() else "%.1f".format(it) }.orEmpty()
     var kcal by remember(key) { mutableStateOf(text(original?.macros?.kcal)) }
     var protein by remember(key) { mutableStateOf(text(original?.macros?.protein)) }
@@ -463,6 +601,7 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                             if (name.isBlank()) name = e.name
                             kcal = text(e.macros.kcal); protein = text(e.macros.protein); carbs = text(e.macros.carbs); fat = text(e.macros.fat); fibre = text(e.macros.fibre)
                             basis = "${ai?.displayName ?: "AI"}'s estimate. ${e.basis}"
+                            detail = e.detail
                             message = "Figures filled in. Check them, then save."
                         }
                         .onFailure { message = it.message ?: "The estimate did not come back." }
@@ -488,6 +627,11 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                 Box(Modifier.weight(1f))
             }
             if (basis.isNotBlank()) Text(basis, style = NoopType.caption, color = Palette.textSecondary)
+            Text(
+                if (detail.isEmpty()) "No finer breakdown yet (amino acids, fats, vitamins, minerals). Estimate with AI adds one."
+                else "Finer breakdown held: ${detail.size} figures for amino acids, fats, sugars, vitamins and minerals.",
+                style = NoopType.caption, color = Palette.textTertiary,
+            )
             message?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
 
             /** The dish as the fields stand, or null with the reason shown. */
@@ -501,6 +645,8 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                     else -> Dish(
                         original?.id ?: UUID.randomUUID().toString(), name.trim(), slots, macros, description.trim(), shop.trim(),
                         basis.ifBlank { "Figures typed in by hand." }, photos,
+                        // Figures typed over an estimate keep its finer breakdown only where it still fits them.
+                        FoodNutrients.sane(detail, macros, FoodNutrients.FOOD_MAX_TIMES),
                     )
                 }
             }

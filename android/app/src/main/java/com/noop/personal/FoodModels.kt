@@ -46,6 +46,8 @@ data class Dish(
     val store: String = "",
     val basis: String = "",
     val photos: List<String> = emptyList(),
+    /** The finer breakdown of one portion, keyed as in [FoodNutrients.ALL]. Empty until it has been estimated. */
+    val detail: Map<String, Double> = emptyMap(),
 )
 
 /**
@@ -86,7 +88,7 @@ data class GoalProgress(val label: String, val unit: String, val eaten: Double, 
 }
 
 /** What the estimate came back with. */
-data class FoodEstimate(val name: String, val macros: Macros, val basis: String)
+data class FoodEstimate(val name: String, val macros: Macros, val basis: String, val detail: Map<String, Double> = emptyMap())
 
 object FoodLogic {
     const val PROTEIN_KCAL = 4.0
@@ -189,6 +191,22 @@ object FoodLogic {
         else -> FoodSlot.DINNER
     }
 
+    /**
+     * Which part of the energy ring a tap landed on. [dx] and [dy] are from the ring's centre; the ring
+     * starts at the top and runs clockwise through protein, carbohydrate and fat in [shares] percent.
+     */
+    fun ringSector(dx: Float, dy: Float, shares: List<Int>?): NutrientGroup? {
+        if (shares == null || shares.size != 3) return null
+        // Degrees clockwise from straight up.
+        val angle = ((Math.toDegrees(kotlin.math.atan2(dx.toDouble(), -dy.toDouble())) % 360) + 360) % 360
+        val percent = angle / 360.0 * 100.0
+        return when {
+            percent < shares[0] -> NutrientGroup.PROTEIN
+            percent < shares[0] + shares[1] -> NutrientGroup.CARBS
+            else -> NutrientGroup.FAT
+        }
+    }
+
     /** Epoch seconds for [minute] of the day on [day]. */
     fun atMinute(day: java.time.LocalDate, minute: Int, zone: ZoneId): Long = day.atStartOfDay(zone).toEpochSecond() + minute.coerceIn(0, 24 * 60 - 1) * 60L
 
@@ -214,7 +232,8 @@ object FoodLogic {
     fun encodeDishes(dishes: List<Dish>): String = JSONArray().apply {
         for (d in dishes.takeLast(MAX_DISHES)) put(
             put(JSONObject(), d.macros).put("id", d.id).put("name", d.name).put("slots", JSONArray(d.slots.map { it.key }))
-                .put("desc", d.description).put("store", d.store).put("basis", d.basis).put("photos", JSONArray(d.photos)),
+                .put("desc", d.description).put("store", d.store).put("basis", d.basis).put("photos", JSONArray(d.photos))
+                .put("detail", FoodNutrients.write(d.detail)),
         )
     }.toString()
 
@@ -226,7 +245,7 @@ object FoodLogic {
             val photos = o.optJSONArray("photos")?.let { p -> (0 until p.length()).map { p.optString(it) } }.orEmpty()
             val id = o.optString("id")
             if (id.isEmpty() || slots.isEmpty()) null
-            else Dish(id, o.optString("name"), slots, macros(o), o.optString("desc"), o.optString("store"), o.optString("basis"), photos)
+            else Dish(id, o.optString("name"), slots, macros(o), o.optString("desc"), o.optString("store"), o.optString("basis"), photos, FoodNutrients.read(o.optJSONObject("detail")))
         }
     } catch (_: Exception) {
         emptyList()
@@ -261,18 +280,40 @@ object FoodLogic {
     private const val PORRIDGE_REST =
         "half a cup of water, a quarter cup of unsweetened soy milk, a quarter teaspoon of cinnamon, 2 tbsp wheat germ, " +
             "1 tbsp flaxseed, 1 tsp dried parsley, 1 tbsp walnuts, 1 tsp beetroot powder, 1 tsp pomegranate, 1 tbsp raisins"
-    private const val TABLES = "Worked out from standard food tables for the recipe as written. An estimate."
+    private const val TABLES = "Energy, protein, carbs, fat and fibre worked out from standard food tables for the recipe as written. The finer breakdown is an AI estimate from typical food composition, for the raw ingredients."
 
     val SEED: List<Dish> = listOf(
         Dish(
             "seed-amaranth-porridge", "Amaranth porridge", setOf(FoodSlot.BREAKFAST),
             Macros(kcal = 397.0, protein = 15.4, carbs = 54.7, fat = 15.0, fibre = 10.2),
             description = "A quarter cup of amaranth, pressure cooked, with $PORRIDGE_REST.", basis = TABLES,
+            detail = mapOf(
+                "histidine_g" to 0.39, "isoleucine_g" to 0.62, "leucine_g" to 0.94, "lysine_g" to 0.79,
+                "methionine_cysteine_g" to 0.54, "phenylalanine_tyrosine_g" to 1.11, "threonine_g" to 0.58, "tryptophan_g" to 0.19,
+                "valine_g" to 0.73, "saturated_g" to 1.9, "monounsaturated_g" to 2.7, "polyunsaturated_g" to 9.0,
+                "omega3_g" to 3.03, "omega6_g" to 5.9, "sugars_g" to 9.0, "vitamin_a_ug" to 50.0,
+                "thiamin_mg" to 0.51, "riboflavin_mg" to 0.24, "niacin_mg" to 1.75, "vitamin_b6_mg" to 0.58,
+                "folate_ug" to 110.0, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 2.6, "vitamin_d_ug" to 0.6,
+                "vitamin_e_mg" to 3.0, "vitamin_k_ug" to 9.2, "calcium_mg" to 186.0, "iron_mg" to 6.3,
+                "magnesium_mg" to 220.0, "zinc_mg" to 3.9, "potassium_mg" to 648.0, "selenium_ug" to 21.8,
+                "iodine_ug" to 5.0, "salt_g" to 0.05,
+            ),
         ),
         Dish(
             "seed-oat-groat-porridge", "Oat groat porridge", setOf(FoodSlot.BREAKFAST),
             Macros(kcal = 398.0, protein = 16.7, carbs = 53.9, fat = 14.8, fibre = 11.9),
             description = "A quarter cup of oat groats, pressure cooked, with $PORRIDGE_REST.", basis = TABLES,
+            detail = mapOf(
+                "histidine_g" to 0.39, "isoleucine_g" to 0.67, "leucine_g" to 1.16, "lysine_g" to 0.75,
+                "methionine_cysteine_g" to 0.63, "phenylalanine_tyrosine_g" to 1.27, "threonine_g" to 0.59, "tryptophan_g" to 0.22,
+                "valine_g" to 0.86, "saturated_g" to 1.8, "monounsaturated_g" to 3.2, "polyunsaturated_g" to 9.2,
+                "omega3_g" to 3.1, "omega6_g" to 6.0, "sugars_g" to 9.6, "vitamin_a_ug" to 15.0,
+                "thiamin_mg" to 0.67, "riboflavin_mg" to 0.21, "niacin_mg" to 1.89, "vitamin_b6_mg" to 0.35,
+                "folate_ug" to 91.0, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 1.5, "vitamin_d_ug" to 0.6,
+                "vitamin_e_mg" to 3.1, "vitamin_k_ug" to 9.8, "calcium_mg" to 147.0, "iron_mg" to 4.9,
+                "magnesium_mg" to 177.0, "zinc_mg" to 4.3, "potassium_mg" to 571.0, "selenium_ug" to 28.0,
+                "iodine_ug" to 2.0, "salt_g" to 0.05,
+            ),
         ),
         // A fifth of the batch. Taken as: a medium cauliflower (about 590 g) and broccoli head (about 450 g),
         // two 10 g stock cubes, two cups of shredded caldo verde greens, two cups of cooked beans, unsweetened soy milk.
@@ -282,19 +323,31 @@ object FoodLogic {
             description = "2 cups from a batch of about 10 cups: 1 cauliflower, 1 broccoli head, 2 vegetable stock cubes, 2 cups caldo verde greens, " +
                 "2 cups cooked cannellini beans, 1 cup soya milk, 6 cups water.",
             basis = TABLES,
+            detail = mapOf(
+                "histidine_g" to 0.37, "isoleucine_g" to 0.57, "leucine_g" to 1.0, "lysine_g" to 0.88,
+                "methionine_cysteine_g" to 0.33, "phenylalanine_tyrosine_g" to 0.97, "threonine_g" to 0.55, "tryptophan_g" to 0.16,
+                "valine_g" to 0.73, "saturated_g" to 0.44, "monounsaturated_g" to 0.41, "polyunsaturated_g" to 1.39,
+                "omega3_g" to 0.4, "omega6_g" to 0.99, "sugars_g" to 4.6, "vitamin_a_ug" to 190.0,
+                "thiamin_mg" to 0.34, "riboflavin_mg" to 0.29, "niacin_mg" to 1.97, "vitamin_b6_mg" to 0.57,
+                "folate_ug" to 263.0, "vitamin_b12_ug" to 0.0, "vitamin_c_mg" to 169.0, "vitamin_d_ug" to 0.0,
+                "vitamin_e_mg" to 1.4, "vitamin_k_ug" to 215.0, "calcium_mg" to 241.0, "iron_mg" to 3.9,
+                "magnesium_mg" to 100.0, "zinc_mg" to 1.8, "potassium_mg" to 1136.0, "selenium_ug" to 5.0,
+                "iodine_ug" to 0.0, "salt_g" to 2.25,
+            ),
         ),
     )
 
     // ---- the estimate ----
 
-    const val ESTIMATE_INSTRUCTION =
+    val ESTIMATE_INSTRUCTION: String =
         "You estimate the nutrition of one portion of a food for a personal food diary. You are given a description " +
             "and sometimes photos: a product's packaging, its nutrition label, or a plate of food. If a nutrition label " +
             "is readable, use its figures and scale them to the portion described; if no portion is described, use the " +
             "label's serving size, or a typical single serving. If there is no label, estimate from typical food " +
             "composition. Reply with JSON only, with these keys: name (a short name for the food), kcal, protein_g, " +
             "carbs_g, fat_g, fibre_g (numbers for ONE portion), and basis (one or two plain sentences saying the " +
-            "portion you assumed and whether the figures come from a label or are an estimate)."
+            "portion you assumed and whether the figures come from a label or are an estimate)." +
+            FoodNutrients.DETAIL_REQUEST + FoodNutrients.KEY_LIST + "."
 
     fun estimateRequest(name: String, description: String, store: String): String = buildString {
         append("Food: ").append(name.ifBlank { "not named" }).append('\n')
@@ -309,7 +362,7 @@ object FoodLogic {
         val o = JSONObject(reply.substring(start, end + 1))
         fun n(key: String): Double = o.optDouble(key, Double.NaN)
         val m = Macros(n("kcal"), n("protein_g"), n("carbs_g"), n("fat_g"), n("fibre_g").let { if (it.isNaN()) 0.0 else it })
-        if (m.plausible) FoodEstimate(o.optString("name").trim(), m, o.optString("basis").trim()) else null
+        if (m.plausible) FoodEstimate(o.optString("name").trim(), m, o.optString("basis").trim(), FoodNutrients.sane(FoodNutrients.read(o.optJSONObject("detail")), m, FoodNutrients.FOOD_MAX_TIMES)) else null
     } catch (_: Exception) {
         null
     }

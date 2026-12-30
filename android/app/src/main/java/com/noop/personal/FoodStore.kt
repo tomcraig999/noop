@@ -31,7 +31,9 @@ class FoodStore(context: Context) {
             prefs.edit().putString("dishes", FoodLogic.encodeDishes(FoodLogic.SEED + FoodLogic.decodeDishes(prefs.getString("dishes", null))))
                 .putBoolean("seeded", true).apply()
         }
-        return FoodLogic.decodeDishes(prefs.getString("dishes", null))
+        // A starting dish saved before the finer breakdown existed picks it up here; a dish the wearer made is left alone.
+        val seeds = FoodLogic.SEED.associateBy { it.id }
+        return FoodLogic.decodeDishes(prefs.getString("dishes", null)).map { d -> if (d.detail.isEmpty()) seeds[d.id]?.let { d.copy(detail = it.detail) } ?: d else d }
     }
 
     fun save(dish: Dish) {
@@ -44,6 +46,11 @@ class FoodStore(context: Context) {
         prefs.edit().putString("dishes", FoodLogic.encodeDishes(dishes().filterNot { it.id == dish.id })).apply()
         dish.photos.forEach { runCatching { File(it).delete() } }
     }
+
+    /** What each supplement in the stack contains, by its id, as last worked out. */
+    fun supplementContents(): Map<String, SupplementContent> = FoodNutrients.decodeSupplements(prefs.getString("supplements", null))
+
+    fun saveSupplementContents(map: Map<String, SupplementContent>) = prefs.edit().putString("supplements", FoodNutrients.encodeSupplements(map)).apply()
 
     fun goals(): FoodGoals = FoodLogic.decodeGoals(prefs.getString("goals", null))
 
@@ -109,17 +116,15 @@ object FoodEstimator {
         return provider.takeIf { ready }
     }
 
-    private fun request(name: String, description: String, store: String) = FoodLogic.estimateRequest(name, description, store)
-
     /** Google's shape. Pure, so it can be tested. [photos] are base64 JPEGs. */
-    fun geminiBody(name: String, description: String, store: String, photos: List<String>): String {
-        val parts = JSONArray().put(JSONObject().put("text", request(name, description, store)))
+    fun geminiBody(instruction: String, text: String, photos: List<String>): String {
+        val parts = JSONArray().put(JSONObject().put("text", text))
         for (p in photos.take(MAX_PHOTOS)) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", p)))
         return JSONObject()
-            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", FoodLogic.ESTIMATE_INSTRUCTION))))
+            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             // Room for a thinking model's hidden tokens as well as the short JSON reply.
-            .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 4096).put("responseMimeType", "application/json"))
+            .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 8192).put("responseMimeType", "application/json"))
             .toString()
     }
 
@@ -128,27 +133,27 @@ object FoodEstimator {
      * OpenAI's newer models reject the classic forms of both, and the reply is a few lines of JSON.
      * [jsonMode] asks for a JSON object; it is left out for a custom server, which may not know it.
      */
-    fun openAiBody(model: String, name: String, description: String, store: String, photos: List<String>, jsonMode: Boolean): String {
-        val content = JSONArray().put(JSONObject().put("type", "text").put("text", request(name, description, store)))
+    fun openAiBody(model: String, instruction: String, text: String, photos: List<String>, jsonMode: Boolean): String {
+        val content = JSONArray().put(JSONObject().put("type", "text").put("text", text))
         for (p in photos.take(MAX_PHOTOS)) {
             content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$p")))
         }
         val body = JSONObject().put("model", model).put(
             "messages",
-            JSONArray().put(JSONObject().put("role", "system").put("content", FoodLogic.ESTIMATE_INSTRUCTION)).put(JSONObject().put("role", "user").put("content", content)),
+            JSONArray().put(JSONObject().put("role", "system").put("content", instruction)).put(JSONObject().put("role", "user").put("content", content)),
         )
         if (jsonMode) body.put("response_format", JSONObject().put("type", "json_object"))
         return body.toString()
     }
 
     /** Anthropic's shape: photos first, then the text. */
-    fun anthropicBody(model: String, name: String, description: String, store: String, photos: List<String>): String {
+    fun anthropicBody(model: String, instruction: String, text: String, photos: List<String>): String {
         val content = JSONArray()
         for (p in photos.take(MAX_PHOTOS)) {
             content.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", p)))
         }
-        content.put(JSONObject().put("type", "text").put("text", request(name, description, store)))
-        return JSONObject().put("model", model).put("max_tokens", 1024).put("system", FoodLogic.ESTIMATE_INSTRUCTION)
+        content.put(JSONObject().put("type", "text").put("text", text))
+        return JSONObject().put("model", model).put("max_tokens", 4096).put("system", instruction)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content))).toString()
     }
 
@@ -171,48 +176,61 @@ object FoodEstimator {
     /** A custom server's chat address from the address the wearer typed, which may or may not already end in the chat path. */
     fun customChatUrl(base: String): String = base.trim().trimEnd('/').let { if (it.endsWith("/chat/completions")) it else "$it/chat/completions" }
 
+    /** One question to the coach's service: [instruction] and [text], with photos if any. Returns the reply's text, or throws with a reason fit to show. */
+    private fun ask(context: Context, instruction: String, text: String, photoPaths: List<String>): Pair<AiProvider, String> {
+        val provider = provider(context) ?: throw Exception("The AI Coach has no key saved. Add one under AI Coach in Settings and this will use it.")
+        val key = AiKeyStore.read(context, provider)
+        val model = AiKeyStore.readModel(context, provider)
+        val photos = photoPaths.take(MAX_PHOTOS).mapNotNull { path -> runCatching { android.util.Base64.encodeToString(File(path).readBytes(), android.util.Base64.NO_WRAP) }.getOrNull() }
+        val builder = Request.Builder().addHeader("content-type", "application/json")
+        val body = when (provider) {
+            AiProvider.GEMINI -> {
+                builder.url("${provider.endpoint}/$model:generateContent").addHeader("x-goog-api-key", key!!)
+                geminiBody(instruction, text, photos)
+            }
+            AiProvider.ANTHROPIC -> {
+                builder.url(provider.endpoint).addHeader("x-api-key", key!!).addHeader("anthropic-version", "2023-06-01")
+                anthropicBody(model, instruction, text, photos)
+            }
+            AiProvider.OPENAI -> {
+                builder.url(provider.endpoint).addHeader("Authorization", "Bearer ${key!!}")
+                openAiBody(model, instruction, text, photos, jsonMode = true)
+            }
+            AiProvider.CUSTOM -> {
+                builder.url(customChatUrl(AiKeyStore.readCustomBaseUrl(context)))
+                if (!key.isNullOrBlank()) {
+                    when (AiKeyStore.readCustomAuthHeader(context)) {
+                        com.noop.ai.CustomAiAuthHeader.BEARER -> builder.addHeader("Authorization", "Bearer $key")
+                        com.noop.ai.CustomAiAuthHeader.X_API_KEY -> builder.addHeader("x-api-key", key)
+                    }
+                }
+                openAiBody(model, instruction, text, photos, jsonMode = false)
+            }
+        }
+        return http.newCall(builder.post(body.toRequestBody(JSON)).build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code !in 200..299) {
+                val reason = runCatching { JSONObject(raw).optJSONObject("error")?.optString("message") }.getOrNull().orEmpty()
+                throw Exception("${provider.displayName} answered ${resp.code}." + if (reason.isNotBlank()) " ${reason.take(200)}" else "")
+            }
+            provider to replyText(provider, raw)
+        }
+    }
+
     suspend fun estimate(context: Context, name: String, description: String, store: String, photoPaths: List<String>): Result<FoodEstimate> =
         withContext(Dispatchers.IO) {
-            val provider = provider(context)
-                ?: return@withContext Result.failure(Exception("The AI Coach has no key saved. Add one under AI Coach in Settings and this will use it."))
             runCatching {
-                val key = AiKeyStore.read(context, provider)
-                val model = AiKeyStore.readModel(context, provider)
-                val photos = photoPaths.take(MAX_PHOTOS).mapNotNull { path -> runCatching { android.util.Base64.encodeToString(File(path).readBytes(), android.util.Base64.NO_WRAP) }.getOrNull() }
-                val builder = Request.Builder().addHeader("content-type", "application/json")
-                val body = when (provider) {
-                    AiProvider.GEMINI -> {
-                        builder.url("${provider.endpoint}/$model:generateContent").addHeader("x-goog-api-key", key!!)
-                        geminiBody(name, description, store, photos)
-                    }
-                    AiProvider.ANTHROPIC -> {
-                        builder.url(provider.endpoint).addHeader("x-api-key", key!!).addHeader("anthropic-version", "2023-06-01")
-                        anthropicBody(model, name, description, store, photos)
-                    }
-                    AiProvider.OPENAI -> {
-                        builder.url(provider.endpoint).addHeader("Authorization", "Bearer ${key!!}")
-                        openAiBody(model, name, description, store, photos, jsonMode = true)
-                    }
-                    AiProvider.CUSTOM -> {
-                        builder.url(customChatUrl(AiKeyStore.readCustomBaseUrl(context)))
-                        if (!key.isNullOrBlank()) {
-                            when (AiKeyStore.readCustomAuthHeader(context)) {
-                                com.noop.ai.CustomAiAuthHeader.BEARER -> builder.addHeader("Authorization", "Bearer $key")
-                                com.noop.ai.CustomAiAuthHeader.X_API_KEY -> builder.addHeader("x-api-key", key)
-                            }
-                        }
-                        openAiBody(model, name, description, store, photos, jsonMode = false)
-                    }
-                }
-                http.newCall(builder.post(body.toRequestBody(JSON)).build()).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty()
-                    if (resp.code !in 200..299) {
-                        val reason = runCatching { JSONObject(text).optJSONObject("error")?.optString("message") }.getOrNull().orEmpty()
-                        throw Exception("${provider.displayName} answered ${resp.code}." + if (reason.isNotBlank()) " ${reason.take(200)}" else "")
-                    }
-                    FoodLogic.parseEstimate(replyText(provider, text))
-                        ?: throw Exception("${provider.displayName}'s reply had no usable figures. Add a clearer photo or more detail and try again.")
-                }
+                val (provider, reply) = ask(context, FoodLogic.ESTIMATE_INSTRUCTION, FoodLogic.estimateRequest(name, description, store), photoPaths)
+                FoodLogic.parseEstimate(reply) ?: throw Exception("${provider.displayName}'s reply had no usable figures. Add a clearer photo or more detail and try again.")
+            }
+        }
+
+    /** Works out what one dose of each item in the stack contains. Sends only the items' names and doses. */
+    suspend fun supplements(context: Context, stack: List<Supplement>): Result<Map<String, SupplementContent>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (provider, reply) = ask(context, FoodNutrients.SUPPLEMENT_INSTRUCTION + FoodNutrients.KEY_LIST + ".", FoodNutrients.supplementRequest(stack), emptyList())
+                FoodNutrients.parseSupplements(reply, stack) ?: throw Exception("${provider.displayName}'s reply could not be read. Try again.")
             }
         }
 }

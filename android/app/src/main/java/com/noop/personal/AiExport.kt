@@ -61,6 +61,9 @@ data class ExportInput(
     val strength: List<DoneSession> = emptyList(),
     val exercises: List<Exercise> = emptyList(),
     val food: List<FoodEntry> = emptyList(),
+    /** The dishes behind the food log, and what one dose of each supplement contains, for the finer breakdown. */
+    val dishes: List<Dish> = emptyList(),
+    val supplementContents: Map<String, SupplementContent> = emptyMap(),
 )
 
 /** One day's imported scale reading. Either figure may be missing. */
@@ -98,6 +101,7 @@ object AiExportBuilder {
         "strength holds sessions from the app's strength trainer, as the wearer logged them set by set. A set with no weight_kg was bodyweight. A set with seconds was a hold. The same session also appears in workouts, where its heart rate and load are.",
         "Times are local to the person. Empty or missing fields mean the app has no value, not zero.",
         "food is what the person logged eating, from their own list of usual dishes. Each dish's figures are an estimate for a usual portion (food tables, a product label, or an AI estimate from a photo), so treat totals as good to roughly 15 to 20 percent. A day with food logged may still be missing a meal.",
+        "food.nutrients is a finer breakdown of the same day (amino acids, kinds of fat, sugars, vitamins, minerals), including supplements ticked that day. Keys end in their unit (g, mg, ug for micrograms). These are AI estimates from typical food composition and are rougher than the calorie and macro figures; nutrients_do_not_include names anything eaten or taken that is missing from them.",
     )
 
     /**
@@ -352,6 +356,17 @@ object AiExportBuilder {
                         .put("what", e.name).put("eaten_as", e.slot.key).put("portions", e.amount).put("kcal", Math.round(e.macros.kcal)),
                 )
             }
+            // Amino acids, fats, sugars, vitamins and minerals: food by its dish's breakdown, plus one dose of each supplement ticked that day.
+            val taken = input.takenLog[day]?.keys.orEmpty()
+            val detail = FoodNutrients.day(d.entries, input.dishes, input.stack.supplements.filter { it.id in taken }.map { it.name to FoodNutrients.contentFor(it, input.supplementContents) })
+            if (detail.totals.isNotEmpty()) {
+                val nutrients = JSONObject()
+                for (n in FoodNutrients.ALL) detail.totals[n.key]?.let { nutrients.put(n.key, Math.round(it * 100.0) / 100.0) }
+                o.put("nutrients", nutrients)
+                if (detail.fromSupplements.isNotEmpty()) o.put("of_which_supplements", JSONObject().apply { for ((k, v) in detail.fromSupplements) put(k, Math.round(v * 100.0) / 100.0) })
+                val left = detail.foodsWithout + detail.supplementsWithout
+                if (left.isNotEmpty()) o.put("nutrients_do_not_include", org.json.JSONArray(left))
+            }
             out.put(o.put("items", items))
         }
         return out
@@ -472,7 +487,7 @@ object AiExporter {
                     } ?: emptyList()),
                 loadDenominator = com.noop.analytics.StrainScorer.logMapDenominator(com.noop.ui.NoopPrefs.effortMethod(app), profile.sex),
                 body = body, strength = strengthStore.sessions(), exercises = strengthStore.library(),
-                food = FoodStore(app).entries(),
+                food = FoodStore(app).entries(), dishes = FoodStore(app).dishes(), supplementContents = FoodStore(app).supplementContents(),
             ),
         )
     }

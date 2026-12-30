@@ -133,11 +133,11 @@ class FoodTest {
         assertFalse(Macros(0.0, 0.0, 0.0, 0.0, 0.0).plausible)
     }
 
-    private val asked = "Food: Mushroom pate\nDescription and portion: a tablespoon on toast\nBought at: Gleba\n"
+    private val asked = FoodLogic.estimateRequest("Mushroom pate", "a tablespoon on toast", "Gleba")
     private val four = listOf("AAAA", "BBBB", "CCCC", "DDDD")
 
     @Test fun theGeminiRequestCarriesOnlyTheDishTextAndItsPhotos() {
-        val body = JSONObject(FoodEstimator.geminiBody("Mushroom pate", "a tablespoon on toast", "Gleba", four))
+        val body = JSONObject(FoodEstimator.geminiBody(FoodLogic.ESTIMATE_INSTRUCTION, asked, four))
         val parts = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
         assertEquals(asked, parts.getJSONObject(0).getString("text"))
         // At most three photos go, each as an inline JPEG.
@@ -148,7 +148,7 @@ class FoodTest {
     }
 
     @Test fun theOpenAiRequestSendsPhotosAsDataAddressesAndNoRejectedSettings() {
-        val body = JSONObject(FoodEstimator.openAiBody("gpt-5-mini", "Mushroom pate", "a tablespoon on toast", "Gleba", four, jsonMode = true))
+        val body = JSONObject(FoodEstimator.openAiBody("gpt-5-mini", FoodLogic.ESTIMATE_INSTRUCTION, asked, four, jsonMode = true))
         // The newer models refuse temperature and max_tokens, so neither is sent.
         assertEquals(setOf("model", "messages", "response_format"), body.keys().asSequence().toSet())
         assertEquals("gpt-5-mini", body.getString("model"))
@@ -160,13 +160,13 @@ class FoodTest {
         assertEquals(1 + FoodEstimator.MAX_PHOTOS, content.length())
         assertEquals("data:image/jpeg;base64,AAAA", content.getJSONObject(1).getJSONObject("image_url").getString("url"))
         // A custom server gets the same shape without the JSON-mode switch it may not know.
-        assertFalse(JSONObject(FoodEstimator.openAiBody("llava", "x", "", "", emptyList(), jsonMode = false)).has("response_format"))
+        assertFalse(JSONObject(FoodEstimator.openAiBody("llava", "instruction", "x", emptyList(), jsonMode = false)).has("response_format"))
         assertEquals("http://localhost:11434/v1/chat/completions", FoodEstimator.customChatUrl("http://localhost:11434/v1/"))
         assertEquals("http://host/v1/chat/completions", FoodEstimator.customChatUrl("http://host/v1/chat/completions"))
     }
 
     @Test fun theAnthropicRequestPutsPhotosBeforeTheText() {
-        val body = JSONObject(FoodEstimator.anthropicBody("claude-sonnet-4-6", "Mushroom pate", "a tablespoon on toast", "Gleba", four))
+        val body = JSONObject(FoodEstimator.anthropicBody("claude-sonnet-4-6", FoodLogic.ESTIMATE_INSTRUCTION, asked, four))
         assertEquals(setOf("model", "max_tokens", "system", "messages"), body.keys().asSequence().toSet())
         val content = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
         assertEquals(FoodEstimator.MAX_PHOTOS + 1, content.length())
@@ -199,7 +199,7 @@ class FoodTest {
         val input = ExportInput(
             generatedAt = LocalDateTime.of(2026, 12, 30, 18, 0), periodDays = 30, age = 48, sex = "male", days = emptyList(), workouts = emptyList(),
             readings = emptyList(), stack = MyDayConfig(), takenLog = emptyMap(), moves = emptyList(), meals = emptyList(), journal = emptyList(),
-            summaryLines = emptyList(), zone = utc, food = entries,
+            summaryLines = emptyList(), zone = utc, food = entries, dishes = FoodLogic.SEED,
         )
         val food = AiExportBuilder.foodJson(input, "2026-12-01", utc)
         assertEquals(1, food.length())   // the November day is before the cutoff
@@ -212,6 +212,9 @@ class FoodTest {
         assertEquals("08:10", first.getString("time"))
         assertEquals("Amaranth porridge", first.getString("what"))
         assertEquals("breakfast", first.getString("eaten_as"))
+        // The finer breakdown rides along: porridge plus soup.
+        assertEquals(porridge.detail.getValue("calcium_mg") + soup.detail.getValue("calcium_mg"), day.getJSONObject("nutrients").getDouble("calcium_mg"), 0.01)
+        assertFalse(day.has("nutrients_do_not_include"))
         assertTrue(PersonalBackup.FILES.contains(FoodStore.PREFS))
     }
 
@@ -255,5 +258,104 @@ class FoodTest {
         // Entries saved by the earlier builds, with a named size, read back as the amount it stood for.
         val old = """[{"kcal":294,"p":21.1,"c":48.7,"f":4.3,"fi":15.9,"at":1,"dish":"d","name":"Soup","slot":"lunch","portion":"large"}]"""
         assertEquals(1.5, FoodLogic.decodeEntries(old).single().amount, 0.0)
+    }
+
+    @Test fun theRequestTextIsTheDishAndNothingElse() {
+        assertEquals("Food: Mushroom pate\nDescription and portion: a tablespoon on toast\nBought at: Gleba\n", asked)
+        // The instruction asks for every figure in the breakdown by its key.
+        for (n in FoodNutrients.ALL) assertTrue(n.key, FoodLogic.ESTIMATE_INSTRUCTION.contains(n.key))
+    }
+
+    @Test fun theBreakdownListCoversAminoAcidsFatsVitaminsAndMineralsWithPublishedReferences() {
+        assertEquals(9, FoodNutrients.of(NutrientGroup.PROTEIN).size)
+        assertEquals(listOf("Saturated", "Monounsaturated", "Polyunsaturated", "Omega-3", "Omega-6"), FoodNutrients.of(NutrientGroup.FAT).map { it.label })
+        assertEquals(11, FoodNutrients.of(NutrientGroup.VITAMINS).size)
+        assertEquals(8, FoodNutrients.of(NutrientGroup.MINERALS).size)
+        assertEquals(FoodNutrients.ALL.size, FoodNutrients.ALL.map { it.key }.toSet().size)
+        fun n(key: String) = FoodNutrients.ALL.first { it.key == key }
+        // WHO adult requirement: leucine 39 mg per kg, so 2.574 g a day at 66 kg; unknown without a weight.
+        assertEquals(2.574, FoodNutrients.reference(n("leucine_g"), 66.0)!!, 1e-9)
+        assertNull(FoodNutrients.reference(n("leucine_g"), null))
+        // EU label reference intakes.
+        assertEquals(80.0, FoodNutrients.reference(n("vitamin_c_mg"), null)!!, 0.0)
+        assertEquals(2.5, FoodNutrients.reference(n("vitamin_b12_ug"), 66.0)!!, 0.0)
+        assertEquals(20.0, FoodNutrients.reference(n("saturated_g"), 66.0)!!, 0.0)
+        assertNull(FoodNutrients.reference(n("omega3_g"), 66.0))
+        assertEquals(listOf("215 µg", "14 mg", "2.3 g", "0.19 g", "0 mg"), listOf(FoodNutrients.format(215.0, "µg"), FoodNutrients.format(14.2, "mg"), FoodNutrients.format(2.25, "g"), FoodNutrients.format(0.19, "g"), FoodNutrients.format(0.0, "mg")))
+    }
+
+    @Test fun theStartingDishesCarryABreakdownThatFitsTheirOwnFigures() {
+        for (d in FoodLogic.SEED) {
+            assertEquals(d.name, FoodNutrients.ALL.size, d.detail.size)
+            // Nothing in the breakdown contradicts the dish's own protein, fat and carbohydrate.
+            assertEquals(d.name, d.detail, FoodNutrients.sane(d.detail, d.macros, FoodNutrients.FOOD_MAX_TIMES))
+            val fats = d.detail.getValue("saturated_g") + d.detail.getValue("monounsaturated_g") + d.detail.getValue("polyunsaturated_g")
+            assertTrue(d.name, fats <= d.macros.fat && fats > d.macros.fat * 0.6)
+        }
+        // Storage keeps it.
+        assertEquals(FoodLogic.SEED, FoodLogic.decodeDishes(FoodLogic.encodeDishes(FoodLogic.SEED)))
+    }
+
+    @Test fun aBreakdownThatContradictsTheFoodIsDroppedNotShown() {
+        val macros = Macros(200.0, 10.0, 20.0, 8.0, 3.0)
+        val raw = mapOf(
+            "saturated_g" to 2.0, "polyunsaturated_g" to 30.0,          // more than all the fat there is
+            "sugars_g" to 5.0, "leucine_g" to 0.8, "lysine_g" to -1.0,
+            "vitamin_c_mg" to 40.0, "vitamin_b12_ug" to 900.0,           // 360 times the daily reference, in a food
+            "made_up" to 3.0,
+        )
+        assertEquals(mapOf("leucine_g" to 0.8, "saturated_g" to 2.0, "sugars_g" to 5.0, "vitamin_c_mg" to 40.0), FoodNutrients.sane(raw, macros, FoodNutrients.FOOD_MAX_TIMES))
+        // Amino acids adding up to more protein than the food has are dropped together.
+        val tooMuch = FoodNutrients.of(NutrientGroup.PROTEIN).associate { it.key to 1.5 }
+        assertTrue(FoodNutrients.sane(tooMuch, macros, FoodNutrients.FOOD_MAX_TIMES).isEmpty())
+        // The same B12 is believable in a supplement.
+        assertEquals(mapOf("vitamin_b12_ug" to 900.0), FoodNutrients.sane(mapOf("vitamin_b12_ug" to 900.0), null, FoodNutrients.SUPPLEMENT_MAX_TIMES))
+        // The estimate's reply carries the breakdown through the same check.
+        val reply = """{"kcal": 200, "protein_g": 10, "carbs_g": 20, "fat_g": 8, "detail": {"saturated_g": 2, "polyunsaturated_g": 30, "calcium_mg": 120}}"""
+        assertEquals(mapOf("saturated_g" to 2.0, "calcium_mg" to 120.0), FoodLogic.parseEstimate(reply)!!.detail)
+    }
+
+    @Test fun theDaysBreakdownAddsFoodByAmountAndSupplementsByDoseAndNamesWhatItCouldNotCount() {
+        val popcorn = Dish("p", "Microwave popcorn", setOf(FoodSlot.SNACK), Macros(430.0, 8.0, 50.0, 22.0, 9.0))   // no breakdown yet
+        val entries = listOf(
+            FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 8)),
+            FoodLogic.entry(soup, FoodSlot.LUNCH, 2.0, at("2026-12-30", 13)),
+            FoodLogic.entry(popcorn, FoodSlot.SNACK, 0.5, at("2026-12-30", 15)),
+        )
+        val magnesium = SupplementContent("Magnesium glycinate", "400 mg", mapOf("magnesium_mg" to 56.0), "400 mg of the compound is about 56 mg of magnesium.")
+        val day = FoodNutrients.day(entries, FoodLogic.SEED + popcorn, listOf("Magnesium glycinate" to magnesium, "Creatine" to SupplementContent("Creatine", "5 g", emptyMap(), ""), "Vitamin D3" to null))
+        val expected = porridge.detail.getValue("magnesium_mg") + 2 * soup.detail.getValue("magnesium_mg") + 56.0
+        assertEquals(expected, day.totals.getValue("magnesium_mg"), 1e-9)
+        assertEquals(mapOf("magnesium_mg" to 56.0), day.fromSupplements)
+        assertEquals(porridge.detail.getValue("leucine_g") + 2 * soup.detail.getValue("leucine_g"), day.totals.getValue("leucine_g"), 1e-9)
+        // The popcorn and the unworked supplement are named, not guessed.
+        assertEquals(listOf("Microwave popcorn"), day.foodsWithout)
+        assertEquals(listOf("Vitamin D3"), day.supplementsWithout)
+    }
+
+    @Test fun supplementContentsAreReadPerItemAndDroppedWhenTheDoseChanges() {
+        val stack = listOf(Supplement("a", "Magnesium glycinate", "400 mg", DaySlot.EVENING), Supplement("b", "Vitamin D3", "2000 IU", DaySlot.MORNING), Supplement("c", "Creatine", "5 g", DaySlot.MORNING))
+        assertEquals("id a: Magnesium glycinate, dose: 400 mg\nid b: Vitamin D3, dose: 2000 IU\nid c: Creatine, dose: 5 g", FoodNutrients.supplementRequest(stack))
+        val reply = """{"items":[{"id":"a","detail":{"magnesium_mg":56},"basis":"Elemental magnesium."},{"id":"b","detail":{"vitamin_d_ug":50},"basis":"2000 IU is 50 micrograms."},{"id":"c","detail":{},"basis":"None of these."},{"id":"zz","detail":{"iron_mg":5}}]}"""
+        val read = FoodNutrients.parseSupplements(reply, stack)!!
+        assertEquals(setOf("a", "b", "c"), read.keys)
+        assertEquals(mapOf("vitamin_d_ug" to 50.0), read.getValue("b").detail)
+        assertTrue(read.getValue("c").detail.isEmpty())
+        assertEquals(read, FoodNutrients.decodeSupplements(FoodNutrients.encodeSupplements(read)))
+        // Same name and dose: used. Dose changed on My Day: the old figures are not used.
+        assertEquals(read.getValue("a"), FoodNutrients.contentFor(stack[0], read))
+        assertNull(FoodNutrients.contentFor(stack[0].copy(dose = "200 mg"), read))
+        assertNull(FoodNutrients.parseSupplements("sorry", stack))
+        assertTrue(FoodNutrients.decodeSupplements(null).isEmpty())
+    }
+
+    @Test fun aTapOnTheRingOpensThePartUnderIt() {
+        val shares = listOf(20, 50, 30)   // protein from the top to 72 degrees, carbs to 252, fat to 360
+        assertEquals(NutrientGroup.PROTEIN, FoodLogic.ringSector(10f, -50f, shares))    // just right of straight up
+        assertEquals(NutrientGroup.CARBS, FoodLogic.ringSector(50f, 10f, shares))       // right-hand side
+        assertEquals(NutrientGroup.CARBS, FoodLogic.ringSector(0f, 50f, shares))        // straight down, 180 degrees
+        assertEquals(NutrientGroup.FAT, FoodLogic.ringSector(-50f, 0f, shares))         // left-hand side, 270 degrees
+        assertEquals(NutrientGroup.FAT, FoodLogic.ringSector(-5f, -50f, shares))        // just left of straight up
+        assertNull(FoodLogic.ringSector(10f, 10f, null))
     }
 }
