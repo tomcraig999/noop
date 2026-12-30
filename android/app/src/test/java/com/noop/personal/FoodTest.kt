@@ -72,16 +72,41 @@ class FoodTest {
         assertEquals(listOf(soup), FoodLogic.dishesFor(FoodLogic.SEED, FoodSlot.LUNCH))
     }
 
-    @Test fun aSnackIsSuggestedOnlyWhenProteinIsShortAndOnlyFromTheWearersSnacks() {
+    @Test fun noGoalExistsUntilTheWearerSetsOneAndASnackIsSuggestedOnlyAgainstTheirOwnProteinGoal() {
         val dishes = FoodLogic.SEED + yoghurt + biscuit
-        // 66 kg: the aim is 105.6 g. With 30 g eaten, the snack with most protein for its energy is offered.
-        val (dish, short) = FoodLogic.snackSuggestion(dishes, Macros(600.0, 30.0, 80.0, 20.0, 10.0), 66.0)!!
+        val eaten = Macros(600.0, 30.0, 80.0, 20.0, 10.0)
+        // The reported fault: the app must not invent a protein target. With no goals set there is no
+        // progress to show and nothing is suggested, whatever the wearer weighs.
+        assertFalse(FoodGoals().any)
+        assertTrue(FoodLogic.progress(eaten, FoodGoals()).isEmpty())
+        assertNull(FoodLogic.snackSuggestion(dishes, eaten, null))
+        assertFalse(FoodLogic.decodeGoals(null).any)
+        // With the wearer's own goal of 100 g, the snack with most protein for its energy is offered.
+        val (dish, short) = FoodLogic.snackSuggestion(dishes, eaten, 100.0)!!
         assertEquals(yoghurt, dish)
-        assertEquals(75.6, short, 1e-9)
-        assertNull(FoodLogic.snackSuggestion(dishes, Macros(2000.0, 104.0, 250.0, 60.0, 30.0), 66.0))
-        assertNull(FoodLogic.snackSuggestion(FoodLogic.SEED, Macros.ZERO, 66.0))   // no snacks entered
-        assertNull(FoodLogic.snackSuggestion(dishes, Macros.ZERO, null))          // weight unknown, no aim
+        assertEquals(70.0, short, 1e-9)
+        assertNull(FoodLogic.snackSuggestion(dishes, Macros(2000.0, 98.0, 250.0, 60.0, 30.0), 100.0))   // within 5 g
+        assertNull(FoodLogic.snackSuggestion(FoodLogic.SEED, Macros.ZERO, 100.0))                        // no snacks entered
         assertEquals(0.5, FoodLogic.proteinPerKg(Macros(0.0, 33.0, 0.0, 0.0, 0.0), 66.0)!!, 1e-9)
+    }
+
+    @Test fun goalsAreTheWearersOwnNumbersAndProgressIsReadAgainstThem() {
+        val goals = FoodGoals(kcal = 2200.0, protein = 110.0, fibre = 40.0)
+        assertEquals(goals, FoodLogic.decodeGoals(FoodLogic.encodeGoals(goals)))
+        val progress = FoodLogic.progress(Macros(1100.0, 121.0, 150.0, 40.0, 39.8), goals)
+        // Only the goals that are set appear: no carbs or fat row.
+        assertEquals(listOf("Energy", "Protein", "Fibre"), progress.map { it.label })
+        assertEquals("1100 of 2200 kcal, 1100 to go", progress[0].text)
+        assertEquals(0.5f, progress[0].fraction, 1e-6f)
+        assertEquals("121 of 110 g, 11 over", progress[1].text)
+        assertEquals(1f, progress[1].fraction, 0f)
+        assertEquals("40 of 40 g, reached", progress[2].text)
+        // Typed goals: blank clears, nonsense is refused.
+        assertEquals(110.0 to true, FoodLogic.parseGoal(" 110 ", 500.0))
+        assertEquals(null to true, FoodLogic.parseGoal("", 500.0))
+        assertEquals(null to false, FoodLogic.parseGoal("lots", 500.0))
+        assertEquals(null to false, FoodLogic.parseGoal("-5", 500.0))
+        assertEquals(null to false, FoodLogic.parseGoal("9000", 500.0))
     }
 
     @Test fun theDefaultSlotFollowsTheClockAndADishSlotMapsToItsMeal() {

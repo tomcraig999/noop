@@ -6,6 +6,17 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,8 +83,10 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
         version++
     }
 
+    val goals = remember(version) { store.goals() }
     FoodTodayCard(
-        FoodLogic.day(entries, LocalDate.now().toString(), zone), dishes, weight,
+        FoodLogic.day(entries, LocalDate.now().toString(), zone), dishes, weight, goals,
+        onGoals = { store.saveGoals(it); version++ },
         onRemove = { store.remove(it); version++ },
         onRetime = { entry, minute ->
             store.replace(entry, FoodLogic.retime(entry, minute, zone))
@@ -99,7 +112,11 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
 }
 
 @Composable
-private fun FoodTodayCard(day: FoodDay, dishes: List<Dish>, weightKg: Double?, onRemove: (FoodEntry) -> Unit, onRetime: (FoodEntry, Int) -> Unit) {
+private fun FoodTodayCard(
+    day: FoodDay, dishes: List<Dish>, weightKg: Double?, goals: FoodGoals,
+    onGoals: (FoodGoals) -> Unit, onRemove: (FoodEntry) -> Unit, onRetime: (FoodEntry, Int) -> Unit,
+) {
+    var editGoals by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val zone = remember { ZoneId.systemDefault() }
     NoopCard {
@@ -109,29 +126,24 @@ private fun FoodTodayCard(day: FoodDay, dishes: List<Dish>, weightKg: Double?, o
                 Text("Nothing logged yet today. Tap a dish below when you eat.", style = NoopType.subhead, color = Palette.textSecondary)
             } else {
                 val t = day.total
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(FoodLogic.whole(t.kcal), style = NoopType.number(34f), color = Palette.textPrimary)
-                    Text("kcal", style = NoopType.subhead, color = Palette.textSecondary)
-                }
                 val split = day.split
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    MacroCell("Protein", t.protein, split?.first, Modifier.weight(1f))
-                    MacroCell("Carbs", t.carbs, split?.second, Modifier.weight(1f))
-                    MacroCell("Fat", t.fat, split?.third, Modifier.weight(1f))
-                    MacroCell("Fibre", t.fibre, null, Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    EnergyRing(t, split)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                        MacroLine("Protein", t.protein, split?.first, FoodColours.protein())
+                        MacroLine("Carbs", t.carbs, split?.second, FoodColours.carbs())
+                        MacroLine("Fat", t.fat, split?.third, FoodColours.fat())
+                        MacroLine("Fibre", t.fibre, null, null)
+                    }
                 }
-                if (split != null) Text("Percentages are each one's share of the day's energy.", style = NoopType.caption, color = Palette.textTertiary)
+                if (split != null) Text("The ring and the percentages show each one's share of the day's energy.", style = NoopType.caption, color = Palette.textTertiary)
+                for (g in FoodLogic.progress(t, goals)) GoalBar(g)
                 FoodLogic.proteinPerKg(t, weightKg)?.let { perKg ->
-                    val target = FoodLogic.proteinTarget(weightKg)
-                    Text(
-                        "Protein so far is %.1f g per kg of body weight".format(perKg) +
-                            (target?.let { ", against an aim of ${FoodLogic.whole(it)} g (${FoodLogic.PROTEIN_PER_KG} g per kg)." } ?: "."),
-                        style = NoopType.caption, color = Palette.textSecondary,
-                    )
+                    Text("Protein so far is %.1f g per kg of your body weight.".format(perKg), style = NoopType.caption, color = Palette.textSecondary)
                 }
-                FoodLogic.snackSuggestion(dishes, t, weightKg)?.let { (dish, short) ->
+                FoodLogic.snackSuggestion(dishes, t, goals.protein)?.let { (dish, short) ->
                     Text(
-                        "About ${FoodLogic.whole(short)} g of protein short of the aim. From your snacks, ${dish.name} adds ${FoodLogic.whole(dish.macros.protein)} g for ${FoodLogic.whole(dish.macros.kcal)} kcal.",
+                        "About ${FoodLogic.whole(short)} g of protein short of your goal. From your snacks, ${dish.name} adds ${FoodLogic.whole(dish.macros.protein)} g for ${FoodLogic.whole(dish.macros.kcal)} kcal.",
                         style = NoopType.caption, color = Palette.textSecondary,
                     )
                 }
@@ -161,16 +173,115 @@ private fun FoodTodayCard(day: FoodDay, dishes: List<Dish>, weightKg: Double?, o
                 }
                 Text("Figures are estimates for your usual portions, good for trends and comparisons, not exact counts.", style = NoopType.caption, color = Palette.textTertiary)
             }
+            Text(
+                if (editGoals) "Close goals" else if (goals.any) "Change your daily goals" else "Set daily goals (optional)",
+                style = NoopType.caption, color = Palette.accent,
+                modifier = Modifier.clickable(onClickLabel = "Daily food goals") { editGoals = !editGoals }.padding(vertical = 10.dp),
+            )
+            if (editGoals) GoalsEditor(goals) { onGoals(it); editGoals = false }
+        }
+    }
+}
+
+/**
+ * The three colours of the energy ring. They are the heart-rate zone tokens, borrowed because they stay
+ * coloured when the fork's calm look turns the per-metric tints grey; here they carry no zone meaning.
+ */
+private object FoodColours {
+    @Composable fun protein() = Palette.zone2
+    @Composable fun carbs() = Palette.zone3
+    @Composable fun fat() = Palette.zone5
+}
+
+/** A ring split by where the day's energy came from, with the day's kcal in the middle. */
+@Composable
+private fun EnergyRing(total: Macros, split: Triple<Int, Int, Int>?) {
+    val colours = listOf(FoodColours.protein(), FoodColours.carbs(), FoodColours.fat())
+    val empty = Palette.surfaceInset
+    val shares = split?.let { listOf(it.first, it.second, it.third) }
+    val described = shares?.let { "Energy today: protein ${it[0]} percent, carbohydrate ${it[1]} percent, fat ${it[2]} percent." } ?: "No energy logged."
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(132.dp).semantics { contentDescription = described }) {
+        Canvas(Modifier.size(132.dp)) {
+            val width = 16.dp.toPx()
+            val inset = width / 2
+            val box = Size(size.width - width, size.height - width)
+            val at = Offset(inset, inset)
+            if (shares == null) {
+                drawArc(empty, 0f, 360f, useCenter = false, topLeft = at, size = box, style = Stroke(width))
+            } else {
+                // Starts at the top and runs clockwise: protein, carbohydrate, fat. A small gap separates the parts.
+                var start = -90f
+                val gap = if (shares.count { it > 0 } > 1) 3f else 0f
+                shares.forEachIndexed { i, share ->
+                    val sweep = share / 100f * 360f
+                    if (sweep > gap) drawArc(colours[i], start + gap / 2, sweep - gap, useCenter = false, topLeft = at, size = box, style = Stroke(width, cap = StrokeCap.Butt))
+                    start += sweep
+                }
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(FoodLogic.whole(total.kcal), style = NoopType.number(28f), color = Palette.textPrimary)
+            Text("kcal", style = NoopType.caption, color = Palette.textSecondary)
         }
     }
 }
 
 @Composable
-private fun MacroCell(label: String, grams: Double, percent: Int?, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(label, style = NoopType.caption, color = Palette.textSecondary)
-        Text("${FoodLogic.whole(grams)} g", style = NoopType.subhead, color = Palette.textPrimary)
-        if (percent != null) Text("$percent%", style = NoopType.caption, color = Palette.textSecondary)
+private fun MacroLine(label: String, grams: Double, percent: Int?, colour: Color?) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(colour ?: Palette.surfaceInset))
+        Text(label, style = NoopType.subhead, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+        Text("${FoodLogic.whole(grams)} g" + (percent?.let { " · $it%" } ?: ""), style = NoopType.subhead, color = Palette.textSecondary)
+    }
+}
+
+@Composable
+private fun GoalBar(g: GoalProgress) {
+    val colour = when (g.label) {
+        "Protein" -> FoodColours.protein()
+        "Carbs" -> FoodColours.carbs()
+        "Fat" -> FoodColours.fat()
+        else -> Palette.accent
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(g.label, style = NoopType.caption, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+            Text(g.text, style = NoopType.caption, color = Palette.textSecondary)
+        }
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Palette.surfaceInset)) {
+            Box(Modifier.fillMaxWidth(g.fraction).height(6.dp).clip(RoundedCornerShape(3.dp)).background(colour))
+        }
+    }
+}
+
+/** The wearer's own daily goals. Every field is optional; leaving one blank means no goal for it. */
+@Composable
+private fun GoalsEditor(goals: FoodGoals, onSave: (FoodGoals) -> Unit) {
+    fun text(v: Double?) = v?.let { FoodLogic.whole(it) }.orEmpty()
+    var kcal by remember { mutableStateOf(text(goals.kcal)) }
+    var protein by remember { mutableStateOf(text(goals.protein)) }
+    var carbs by remember { mutableStateOf(text(goals.carbs)) }
+    var fat by remember { mutableStateOf(text(goals.fat)) }
+    var fibre by remember { mutableStateOf(text(goals.fibre)) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Text("Your daily goals. Fill in only the ones you want; a blank one is not tracked.", style = NoopType.caption, color = Palette.textSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(kcal, { kcal = it }, label = { Text("kcal") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+            OutlinedTextField(protein, { protein = it }, label = { Text("Protein g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+            OutlinedTextField(carbs, { carbs = it }, label = { Text("Carbs g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(fat, { fat = it }, label = { Text("Fat g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+            OutlinedTextField(fibre, { fibre = it }, label = { Text("Fibre g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f))
+        }
+        message?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
+        NoopButton(text = "Save goals", fullWidth = true) {
+            val parsed = listOf(FoodLogic.parseGoal(kcal, 10000.0), FoodLogic.parseGoal(protein, 500.0), FoodLogic.parseGoal(carbs, 1000.0), FoodLogic.parseGoal(fat, 500.0), FoodLogic.parseGoal(fibre, 200.0))
+            if (parsed.all { it.second }) onSave(FoodGoals(parsed[0].first, parsed[1].first, parsed[2].first, parsed[3].first, parsed[4].first))
+            else message = "One of those is not a daily amount. Use plain numbers, or leave a box blank."
+        }
     }
 }
 

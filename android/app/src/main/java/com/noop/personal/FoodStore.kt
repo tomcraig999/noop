@@ -45,6 +45,10 @@ class FoodStore(context: Context) {
         dish.photos.forEach { runCatching { File(it).delete() } }
     }
 
+    fun goals(): FoodGoals = FoodLogic.decodeGoals(prefs.getString("goals", null))
+
+    fun saveGoals(goals: FoodGoals) = prefs.edit().putString("goals", FoodLogic.encodeGoals(goals)).apply()
+
     fun entries(): List<FoodEntry> = FoodLogic.decodeEntries(prefs.getString("entries", null))
 
     fun add(entry: FoodEntry) = prefs.edit().putString("entries", FoodLogic.encodeEntries(entries() + entry)).apply()

@@ -61,6 +61,30 @@ data class FoodDay(val total: Macros, val entries: List<FoodEntry>) {
     val split: Triple<Int, Int, Int>? get() = FoodLogic.split(total)
 }
 
+/**
+ * Daily amounts the wearer has chosen to aim for. Each is optional and none is set until they set it:
+ * the app does not pick a target for anyone.
+ */
+data class FoodGoals(val kcal: Double? = null, val protein: Double? = null, val carbs: Double? = null, val fat: Double? = null, val fibre: Double? = null) {
+    val any: Boolean get() = listOf(kcal, protein, carbs, fat, fibre).any { it != null }
+}
+
+/** One goal against the day so far. */
+data class GoalProgress(val label: String, val unit: String, val eaten: Double, val goal: Double) {
+    /** How full the bar is, held between empty and full. */
+    val fraction: Float get() = (eaten / goal).coerceIn(0.0, 1.0).toFloat()
+    val text: String
+        get() {
+            val left = goal - eaten
+            val tail = when {
+                left > 0.5 -> "${FoodLogic.whole(left)} to go"
+                left < -0.5 -> "${FoodLogic.whole(-left)} over"
+                else -> "reached"
+            }
+            return "${FoodLogic.whole(eaten)} of ${FoodLogic.whole(goal)} $unit, $tail"
+        }
+}
+
 /** What the estimate came back with. */
 data class FoodEstimate(val name: String, val macros: Macros, val basis: String)
 
@@ -68,8 +92,6 @@ object FoodLogic {
     const val PROTEIN_KCAL = 4.0
     const val CARB_KCAL = 4.0
     const val FAT_KCAL = 9.0
-    /** A daily protein aim per kg of body weight for someone training for strength: the common 1.6 g/kg figure. */
-    const val PROTEIN_PER_KG = 1.6
     const val MAX_DISHES = 200
     const val MAX_ENTRIES = 5000
 
@@ -92,15 +114,40 @@ object FoodLogic {
 
     fun proteinPerKg(total: Macros, weightKg: Double?): Double? = weightKg?.takeIf { it > 20 }?.let { total.protein / it }
 
-    fun proteinTarget(weightKg: Double?): Double? = weightKg?.takeIf { it > 20 }?.let { it * PROTEIN_PER_KG }
+    /** The goals that are set, each against the day's total, in a fixed order. */
+    fun progress(total: Macros, goals: FoodGoals): List<GoalProgress> = listOfNotNull(
+        goals.kcal?.let { GoalProgress("Energy", "kcal", total.kcal, it) },
+        goals.protein?.let { GoalProgress("Protein", "g", total.protein, it) },
+        goals.carbs?.let { GoalProgress("Carbs", "g", total.carbs, it) },
+        goals.fat?.let { GoalProgress("Fat", "g", total.fat, it) },
+        goals.fibre?.let { GoalProgress("Fibre", "g", total.fibre, it) },
+    )
+
+    /** A goal as typed: blank clears it, and anything that is not a sensible daily amount is refused (null result, false flag). */
+    fun parseGoal(text: String, max: Double): Pair<Double?, Boolean> {
+        if (text.isBlank()) return null to true
+        val v = text.trim().replace(',', '.').toDoubleOrNull()
+        return if (v != null && v > 0 && v <= max) v to true else null to false
+    }
+
+    fun encodeGoals(g: FoodGoals): String = JSONObject().apply {
+        g.kcal?.let { put("kcal", it) }; g.protein?.let { put("p", it) }; g.carbs?.let { put("c", it) }; g.fat?.let { put("f", it) }; g.fibre?.let { put("fi", it) }
+    }.toString()
+
+    fun decodeGoals(text: String?): FoodGoals = try {
+        val o = JSONObject(text ?: "{}")
+        fun n(k: String): Double? = if (o.has(k)) o.getDouble(k).takeIf { it > 0 } else null
+        FoodGoals(n("kcal"), n("p"), n("c"), n("f"), n("fi"))
+    } catch (_: Exception) {
+        FoodGoals()
+    }
 
     /**
-     * The snack to suggest: when the day is short of its protein aim, the snack that gives the most
-     * protein for its energy; otherwise none. Only the wearer's own snacks are offered.
+     * The snack to suggest: only when the wearer has set a protein goal and the day is short of it, the
+     * snack of theirs that gives the most protein for its energy. With no protein goal, nothing is suggested.
      */
-    fun snackSuggestion(dishes: List<Dish>, total: Macros, weightKg: Double?): Pair<Dish, Double>? {
-        val target = proteinTarget(weightKg) ?: return null
-        val short = target - total.protein
+    fun snackSuggestion(dishes: List<Dish>, total: Macros, proteinGoal: Double?): Pair<Dish, Double>? {
+        val short = (proteinGoal ?: return null) - total.protein
         if (short < 5) return null
         val best = dishes.filter { FoodSlot.SNACK in it.slots && it.macros.kcal > 0 && it.macros.protein >= 3 }
             .maxByOrNull { it.macros.protein / it.macros.kcal } ?: return null
