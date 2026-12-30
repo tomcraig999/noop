@@ -177,6 +177,13 @@ object FoodNutrients {
         return DayDetail(totals, supplements, foodsWithout.toList(), supplementsWithout, foodsOutdated.toList())
     }
 
+    /**
+     * One logged item's own breakdown: its dish's figures times the amount eaten. Empty when the dish
+     * has no breakdown or has since been deleted.
+     */
+    fun forEntry(entry: FoodEntry, dishes: List<Dish>): Map<String, Double> =
+        dishes.firstOrNull { it.id == entry.dishId }?.detail.orEmpty().mapValues { it.value * entry.amount }
+
     /** The keys as the estimate is asked for them, with the two amino-acid pairs spelled out. */
     val KEY_LIST: String = ALL.joinToString(", ") { it.key }
 

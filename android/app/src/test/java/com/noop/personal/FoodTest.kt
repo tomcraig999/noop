@@ -450,4 +450,17 @@ class FoodTest {
         assertNotNull(FoodNutrients.contentFor(glycine, mapOf("g" to SupplementContent("Glycine", "3 g", mapOf("glycine_g" to 3.0), "3 g of glycine."))))
         assertEquals(1, FoodNutrients.decodeSupplements("""{"g":{"name":"Glycine","dose":"3 g","basis":"","detail":{}}}""").getValue("g").version)
     }
+
+    @Test fun oneMealsNutrientsAreItsDishsTimesTheAmountEaten() {
+        val two = FoodLogic.entry(soup, FoodSlot.LUNCH, 2.0, at("2026-12-30", 13))
+        val own = FoodNutrients.forEntry(two, FoodLogic.SEED)
+        assertEquals(soup.detail.size, own.size)
+        assertEquals(2 * soup.detail.getValue("vitamin_c_mg"), own.getValue("vitamin_c_mg"), 1e-9)
+        assertEquals(2 * soup.detail.getValue("glycine_g"), own.getValue("glycine_g"), 1e-9)
+        // The meal's own figures and the day's agree when it is the only thing eaten.
+        assertEquals(own, FoodNutrients.day(listOf(two), FoodLogic.SEED, emptyList()).totals)
+        // A dish with no breakdown, or one deleted since, gives nothing: never another dish's figures.
+        assertTrue(FoodNutrients.forEntry(FoodLogic.entry(yoghurt, FoodSlot.SNACK, 1.0, 0), FoodLogic.SEED + yoghurt).isEmpty())
+        assertTrue(FoodNutrients.forEntry(two, emptyList()).isEmpty())
+    }
 }

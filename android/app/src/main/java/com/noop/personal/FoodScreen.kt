@@ -140,6 +140,8 @@ private fun FoodTodayCard(
     // Which part of the ring is opened up underneath it; tapping the same part again closes it.
     var open by remember { mutableStateOf<NutrientGroup?>(null) }
     val toggle: (NutrientGroup) -> Unit = { open = if (open == it) null else it }
+    // The logged item whose own nutrients are opened under it.
+    var openEntry by remember { mutableStateOf<FoodEntry?>(null) }
     val context = LocalContext.current
     val zone = remember { ZoneId.systemDefault() }
     NoopCard {
@@ -174,8 +176,8 @@ private fun FoodTodayCard(
                 }
                 for (e in day.entries) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text(e.name, style = NoopType.body, color = Palette.textPrimary)
+                        Column(Modifier.weight(1f).clickable(onClickLabel = "Show the nutrients in ${e.name}") { openEntry = if (openEntry == e) null else e }) {
+                            Text(e.name + if (openEntry == e) "  ▾" else "  ▸", style = NoopType.body, color = Palette.textPrimary)
                             Text(
                                 clockText(LocalContext.current, e.at) + " · " + e.slot.label + (if (e.amount != 1.0) " · ${FoodLogic.amountPhrase(e.amount)}" else "") +
                                     " · ${FoodLogic.whole(e.macros.kcal)} kcal",
@@ -195,7 +197,9 @@ private fun FoodTodayCard(
                             modifier = Modifier.clickable(onClickLabel = "Remove ${e.name}") { onRemove(e) }.padding(horizontal = 8.dp, vertical = 12.dp),
                         )
                     }
+                    if (openEntry == e) EntryNutrients(e, dishes, weightKg)
                 }
+                Text("Tap a meal to see everything in it.", style = NoopType.caption, color = Palette.textTertiary)
                 Text("Figures are estimates for your usual portions, good for trends and comparisons, not exact counts.", style = NoopType.caption, color = Palette.textTertiary)
             }
             Text(
@@ -269,6 +273,60 @@ private fun MacroLine(label: String, grams: Double?, percent: Int?, colour: Colo
     }
 }
 
+/** One group's figures, each with its amount, its share of the published daily reference where there is one, and a bar. */
+@Composable
+private fun NutrientRows(group: NutrientGroup, totals: Map<String, Double>, fromSupplements: Map<String, Double>, weightKg: Double?, colour: Color, track: Color) {
+    for (n in FoodNutrients.of(group)) {
+        val value = totals[n.key] ?: 0.0
+        val supplements = fromSupplements[n.key] ?: 0.0
+        val reference = FoodNutrients.reference(n, weightKg)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth()) {
+                Text(n.label, style = NoopType.caption, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                Text(
+                    FoodNutrients.format(value, n.unit) + (reference?.let { " · ${Math.round(value / it * 100)}% of ${FoodNutrients.format(it, n.unit)}" } ?: ""),
+                    style = NoopType.caption, color = Palette.textSecondary,
+                )
+            }
+            if (reference != null) {
+                Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(track)) {
+                    Box(Modifier.fillMaxWidth((value / reference).coerceIn(0.0, 1.0).toFloat()).height(5.dp).clip(RoundedCornerShape(3.dp)).background(colour))
+                }
+            }
+            if (supplements > 0) Text("${FoodNutrients.format(supplements, n.unit)} of that from supplements.", style = NoopType.caption, color = Palette.textTertiary)
+        }
+    }
+}
+
+/** Everything about one logged item: its calories and grams, the energy split, and its full breakdown, for the amount eaten. */
+@Composable
+private fun EntryNutrients(entry: FoodEntry, dishes: List<Dish>, weightKg: Double?) {
+    val detail = remember(entry, dishes) { FoodNutrients.forEntry(entry, dishes) }
+    val m = entry.macros
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.surfaceInset).padding(12.dp)) {
+        Text("${entry.name}: ${FoodLogic.amountPhrase(entry.amount)}", style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
+        Text(FoodLogic.line(m) + " · fibre ${FoodLogic.whole(m.fibre)} g", style = NoopType.caption, color = Palette.textSecondary)
+        FoodLogic.split(m)?.let { (p, c, f) ->
+            Text("Its energy is $p% protein, $c% carbohydrate and $f% fat.", style = NoopType.caption, color = Palette.textSecondary)
+        }
+        if (detail.isEmpty()) {
+            Text("This one has no finer breakdown yet. Open Vitamins or Minerals above and tap \"Work out what is missing\".", style = NoopType.caption, color = Palette.textSecondary)
+        } else {
+            for (group in NutrientGroup.entries) {
+                val colour = when (group) {
+                    NutrientGroup.PROTEIN -> FoodColours.protein()
+                    NutrientGroup.CARBS -> FoodColours.carbs()
+                    NutrientGroup.FAT -> FoodColours.fat()
+                    else -> Palette.accent
+                }
+                Text(group.title, style = NoopType.caption.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary, modifier = Modifier.padding(top = 6.dp))
+                NutrientRows(group, detail, emptyMap(), weightKg, colour, Palette.surfaceBase)
+            }
+            Text("Each bar is this one item against a whole day's published reference. Supplements are not part of a meal and are counted in the day's totals only.", style = NoopType.caption, color = Palette.textTertiary)
+        }
+    }
+}
+
 /** What is inside one part of the ring: each nutrient's total for the day, the part from supplements, and a bar against a published reference where there is one. */
 @Composable
 private fun NutrientPanel(
@@ -294,26 +352,7 @@ private fun NutrientPanel(
             NutrientGroup.CARBS -> Text("Total carbohydrate today: ${FoodLogic.whole(total.carbs)} g, with ${FoodLogic.whole(total.fibre)} g of fibre.", style = NoopType.caption, color = Palette.textSecondary)
             else -> {}
         }
-        for (n in FoodNutrients.of(group)) {
-            val value = detail.totals[n.key] ?: 0.0
-            val fromSupplements = detail.fromSupplements[n.key] ?: 0.0
-            val reference = FoodNutrients.reference(n, weightKg)
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth()) {
-                    Text(n.label, style = NoopType.caption, color = Palette.textPrimary, modifier = Modifier.weight(1f))
-                    Text(
-                        FoodNutrients.format(value, n.unit) + (reference?.let { " · ${Math.round(value / it * 100)}% of ${FoodNutrients.format(it, n.unit)}" } ?: ""),
-                        style = NoopType.caption, color = Palette.textSecondary,
-                    )
-                }
-                if (reference != null) {
-                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Palette.surfaceBase)) {
-                        Box(Modifier.fillMaxWidth((value / reference).coerceIn(0.0, 1.0).toFloat()).height(5.dp).clip(RoundedCornerShape(3.dp)).background(colour))
-                    }
-                }
-                if (fromSupplements > 0) Text("${FoodNutrients.format(fromSupplements, n.unit)} of that from supplements.", style = NoopType.caption, color = Palette.textTertiary)
-            }
-        }
+        NutrientRows(group, detail.totals, detail.fromSupplements, weightKg, colour, Palette.surfaceBase)
         Text(FoodNutrients.referenceSource(group), style = NoopType.caption, color = Palette.textTertiary)
         Text("These finer figures are estimates from typical food composition and are rougher than the calories and grams above.", style = NoopType.caption, color = Palette.textTertiary)
 
