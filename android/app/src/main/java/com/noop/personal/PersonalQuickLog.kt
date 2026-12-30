@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 
-private enum class QuickForm { NONE, NAP }
+private enum class QuickForm { NONE, NAP, SNACK }
 
 internal fun clockText(context: Context, seconds: Long, zone: ZoneId = ZoneId.systemDefault()): String =
     MyDayLogic.formatMinute(Instant.ofEpochSecond(seconds).atZone(zone).toLocalTime().toSecondOfDay() / 60, ClockPrefs.uses24Hour(context))
@@ -56,6 +56,8 @@ fun QuickLogCard(viewModel: AppViewModel) {
     var form by remember { mutableStateOf(QuickForm.NONE) }
     var eaten by remember { mutableStateOf<MovementActions.Eaten?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    // The meal whose dishes are offered after "Just eaten", until one is picked.
+    var pickFor by remember { mutableStateOf<FoodSlot?>(null) }
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -63,8 +65,12 @@ fun QuickLogCard(viewModel: AppViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 NoopButton(text = "Just eaten", modifier = Modifier.weight(1f)) {
                     eaten = MovementActions.justEatenNow(context)
+                    pickFor = eaten?.let { FoodSlot.of(it.meal) }
                     message = null
                     form = QuickForm.NONE
+                }
+                NoopButton(text = "Snack", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
+                    form = if (form == QuickForm.SNACK) QuickForm.NONE else QuickForm.SNACK
                 }
                 NoopButton(text = "Nap", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
                     form = if (form == QuickForm.NAP) QuickForm.NONE else QuickForm.NAP
@@ -78,9 +84,15 @@ fun QuickLogCard(viewModel: AppViewModel) {
                     TextAction("Undo") {
                         MovementActions.undoEaten(context, e)
                         eaten = null
+                        pickFor = null
                         message = "Meal removed."
                     }
                 }
+            }
+
+            pickFor?.let { slot -> FoodQuickPick(slot) { message = it; pickFor = null } }
+            AnimatedVisibility(visible = form == QuickForm.SNACK) {
+                FoodQuickPick(FoodSlot.SNACK) { message = it; form = QuickForm.NONE }
             }
 
             AnimatedVisibility(visible = form == QuickForm.NAP) {

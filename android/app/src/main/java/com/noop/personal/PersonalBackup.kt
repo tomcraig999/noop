@@ -26,6 +26,7 @@ object PersonalBackup {
     val FILES: List<String> = listOf(
         "personal_my_day", "personal_movement", "personal_bp", "personal_ui", "personal_light", "personal_week",
         "personal_voice", "personal_feel", "personal_journal", "personal_face", "personal_strength", "personal_scale",
+        "personal_food",
     )
 
     /** The entry's JSON for the current state of [FILES]. */

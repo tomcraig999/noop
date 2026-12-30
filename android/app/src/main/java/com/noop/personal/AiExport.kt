@@ -60,6 +60,7 @@ data class ExportInput(
     val body: List<BodyDay> = emptyList(),
     val strength: List<DoneSession> = emptyList(),
     val exercises: List<Exercise> = emptyList(),
+    val food: List<FoodEntry> = emptyList(),
 )
 
 /** One day's imported scale reading. Either figure may be missing. */
@@ -96,6 +97,7 @@ object AiExportBuilder {
         "body holds weigh-ins imported from a bathroom scale's app, one entry per day weighed. body_fat_pct is the scale's own estimate from a small current through the feet: it moves with hydration, so follow its trend over weeks, not single readings.",
         "strength holds sessions from the app's strength trainer, as the wearer logged them set by set. A set with no weight_kg was bodyweight. A set with seconds was a hold. The same session also appears in workouts, where its heart rate and load are.",
         "Times are local to the person. Empty or missing fields mean the app has no value, not zero.",
+        "food is what the person logged eating, from their own list of usual dishes. Each dish's figures are an estimate for a usual portion (food tables, a product label, or an AI estimate from a photo), so treat totals as good to roughly 15 to 20 percent. A day with food logged may still be missing a meal.",
     )
 
     /**
@@ -304,6 +306,7 @@ object AiExportBuilder {
             .put("morning_feel", feelJson(input, cutoffKey))
             .put("body", bodyJson(input, cutoffKey))
             .put("strength", strengthJson(input, cutoffKey, zone))
+            .put("food", foodJson(input, cutoffKey, zone))
             .put("journal", journal)
     }
 
@@ -322,7 +325,7 @@ object AiExportBuilder {
             sb.append('\n')
         }
         sb.append("## What is in the data\n\n")
-        for (key in listOf("daily", "workouts", "blood_pressure", "movement", "meals", "body", "strength", "journal")) {
+        for (key in listOf("daily", "workouts", "blood_pressure", "movement", "meals", "body", "strength", "food", "journal")) {
             sb.append("- `").append(key).append("`: ").append(data.getJSONArray(key).length())
                 .append(if (key == "journal") " questions\n" else " entries\n")
         }
@@ -332,6 +335,27 @@ object AiExportBuilder {
     }
 
     private fun round1(v: Double): Double = Math.round(v * 10.0) / 10.0
+
+    /** One object per day with food logged: the day's totals, the energy split, and what was eaten when. */
+    internal fun foodJson(input: ExportInput, cutoffKey: String, zone: ZoneId): JSONArray {
+        val out = JSONArray()
+        val byDay = input.food.groupBy { java.time.Instant.ofEpochSecond(it.at).atZone(zone).toLocalDate().toString() }
+        for (day in byDay.keys.filter { it >= cutoffKey }.sorted()) {
+            val d = FoodLogic.day(input.food, day, zone)
+            val o = JSONObject().put("day", day).put("kcal", Math.round(d.total.kcal)).put("protein_g", round1(d.total.protein))
+                .put("carbs_g", round1(d.total.carbs)).put("fat_g", round1(d.total.fat)).put("fibre_g", round1(d.total.fibre))
+            d.split?.let { (p, c, f) -> o.put("protein_pct_of_energy", p).put("carbs_pct_of_energy", c).put("fat_pct_of_energy", f) }
+            val items = JSONArray()
+            for (e in d.entries) {
+                items.put(
+                    JSONObject().put("time", java.time.Instant.ofEpochSecond(e.at).atZone(zone).toLocalTime().withSecond(0).withNano(0).toString())
+                        .put("what", e.name).put("eaten_as", e.slot.key).put("portion", e.portion.key).put("kcal", Math.round(e.macros.kcal)),
+                )
+            }
+            out.put(o.put("items", items))
+        }
+        return out
+    }
 }
 
 /** Where the export goes and how the last attempt went. Kept in the fork's own preferences. */
@@ -448,6 +472,7 @@ object AiExporter {
                     } ?: emptyList()),
                 loadDenominator = com.noop.analytics.StrainScorer.logMapDenominator(com.noop.ui.NoopPrefs.effortMethod(app), profile.sex),
                 body = body, strength = strengthStore.sessions(), exercises = strengthStore.library(),
+                food = FoodStore(app).entries(),
             ),
         )
     }

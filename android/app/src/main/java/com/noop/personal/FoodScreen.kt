@@ -1,0 +1,358 @@
+package com.noop.personal
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.noop.ui.NoopButton
+import com.noop.ui.NoopButtonKind
+import com.noop.ui.NoopCard
+import com.noop.ui.NoopType
+import com.noop.ui.Palette
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.util.UUID
+
+/** The weight the protein figures are set against: the newest scale weigh-in, else the profile's. */
+internal fun foodWeightKg(context: Context): Double? =
+    PersonalKeyMetrics.scaleDays(context).lastOrNull()?.weightKg ?: com.noop.ui.ProfileStore.from(context).weightKg.takeIf { it > 20 }
+
+/**
+ * Food on the Meals screen: today's totals, one-tap logging from the wearer's own dishes, and the
+ * dish list. [onMealLogged] is the Meals screen's own "save a meal at this minute", so logging a
+ * breakfast, lunch or dinner dish also records that meal's time exactly as "I've just eaten" would.
+ */
+@Composable
+fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
+    val context = LocalContext.current
+    val store = remember { FoodStore(context) }
+    val zone = remember { ZoneId.systemDefault() }
+    var version by remember { mutableIntStateOf(0) }
+    val dishes = remember(version) { store.dishes() }
+    val entries = remember(version) { store.entries() }
+    val weight = remember { foodWeightKg(context) }
+    var editing by remember { mutableStateOf<Dish?>(null) }
+    var adding by remember { mutableStateOf(false) }
+
+    FoodTodayCard(FoodLogic.day(entries, LocalDate.now().toString(), zone), dishes, weight) { store.remove(it); version++ }
+    FoodLogCard(
+        dishes = dishes,
+        onLog = { dish, slot, portion ->
+            val now = LocalTime.now().toSecondOfDay() / 60
+            store.add(FoodLogic.entry(dish, slot, portion, System.currentTimeMillis() / 1000))
+            slot.meal?.let { onMealLogged(it, now) }
+            version++
+        },
+        onEdit = { editing = it; adding = false },
+        onAdd = { adding = true; editing = null },
+    )
+    if (adding || editing != null) {
+        DishEditor(
+            store = store,
+            original = editing,
+            onDone = { adding = false; editing = null; version++ },
+        )
+    }
+}
+
+@Composable
+private fun FoodTodayCard(day: FoodDay, dishes: List<Dish>, weightKg: Double?, onRemove: (FoodEntry) -> Unit) {
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("Food today")
+            if (day.entries.isEmpty()) {
+                Text("Nothing logged yet today. Tap a dish below when you eat.", style = NoopType.subhead, color = Palette.textSecondary)
+            } else {
+                val t = day.total
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(FoodLogic.whole(t.kcal), style = NoopType.number(34f), color = Palette.textPrimary)
+                    Text("kcal", style = NoopType.subhead, color = Palette.textSecondary)
+                }
+                val split = day.split
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MacroCell("Protein", t.protein, split?.first, Modifier.weight(1f))
+                    MacroCell("Carbs", t.carbs, split?.second, Modifier.weight(1f))
+                    MacroCell("Fat", t.fat, split?.third, Modifier.weight(1f))
+                    MacroCell("Fibre", t.fibre, null, Modifier.weight(1f))
+                }
+                if (split != null) Text("Percentages are each one's share of the day's energy.", style = NoopType.caption, color = Palette.textTertiary)
+                FoodLogic.proteinPerKg(t, weightKg)?.let { perKg ->
+                    val target = FoodLogic.proteinTarget(weightKg)
+                    Text(
+                        "Protein so far is %.1f g per kg of body weight".format(perKg) +
+                            (target?.let { ", against an aim of ${FoodLogic.whole(it)} g (${FoodLogic.PROTEIN_PER_KG} g per kg)." } ?: "."),
+                        style = NoopType.caption, color = Palette.textSecondary,
+                    )
+                }
+                FoodLogic.snackSuggestion(dishes, t, weightKg)?.let { (dish, short) ->
+                    Text(
+                        "About ${FoodLogic.whole(short)} g of protein short of the aim. From your snacks, ${dish.name} adds ${FoodLogic.whole(dish.macros.protein)} g for ${FoodLogic.whole(dish.macros.kcal)} kcal.",
+                        style = NoopType.caption, color = Palette.textSecondary,
+                    )
+                }
+                for (e in day.entries) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(e.name, style = NoopType.body, color = Palette.textPrimary)
+                            Text(
+                                clockText(LocalContext.current, e.at) + " · " + e.slot.label + (if (e.portion != Portion.NORMAL) " · ${e.portion.label.lowercase()} portion" else "") +
+                                    " · ${FoodLogic.whole(e.macros.kcal)} kcal",
+                                style = NoopType.caption, color = Palette.textSecondary,
+                            )
+                        }
+                        Text(
+                            "Remove", style = NoopType.caption, color = Palette.accent,
+                            modifier = Modifier.clickable(onClickLabel = "Remove ${e.name}") { onRemove(e) }.padding(horizontal = 8.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+                Text("Figures are estimates for your usual portions, good for trends and comparisons, not exact counts.", style = NoopType.caption, color = Palette.textTertiary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MacroCell(label: String, grams: Double, percent: Int?, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, style = NoopType.caption, color = Palette.textSecondary)
+        Text("${FoodLogic.whole(grams)} g", style = NoopType.subhead, color = Palette.textPrimary)
+        if (percent != null) Text("$percent%", style = NoopType.caption, color = Palette.textSecondary)
+    }
+}
+
+@Composable
+private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Portion) -> Unit, onEdit: (Dish) -> Unit, onAdd: () -> Unit) {
+    var slot by remember { mutableStateOf(FoodLogic.slotAt(LocalTime.now().toSecondOfDay() / 60)) }
+    var portion by remember { mutableStateOf(Portion.NORMAL) }
+    var message by remember { mutableStateOf<String?>(null) }
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel("What did you eat?")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                for (s in FoodSlot.entries) PersonalChip(s.label, selected = s == slot, modifier = Modifier.weight(1f)) { slot = s; message = null }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                for (p in Portion.entries) PersonalChip("${p.label} portion", selected = p == portion, modifier = Modifier.weight(1f)) { portion = p }
+            }
+            val list = FoodLogic.dishesFor(dishes, slot)
+            if (list.isEmpty()) {
+                Text("No ${slot.label.lowercase()} dishes yet. Add one below.", style = NoopType.subhead, color = Palette.textSecondary)
+            }
+            for (dish in list) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        NoopButton(text = dish.name, kind = NoopButtonKind.Secondary, fullWidth = true) {
+                            onLog(dish, slot, portion)
+                            message = "Logged ${dish.name}, ${FoodLogic.whole((dish.macros * portion.factor).kcal)} kcal." +
+                                (slot.meal?.let { " ${it.label} time saved as now." } ?: "")
+                            portion = Portion.NORMAL
+                        }
+                        Text(FoodLogic.line(dish.macros * portion.factor), style = NoopType.caption, color = Palette.textSecondary)
+                    }
+                    Text(
+                        "Edit", style = NoopType.caption, color = Palette.accent,
+                        modifier = Modifier.clickable(onClickLabel = "Edit ${dish.name}") { onEdit(dish) }.padding(horizontal = 8.dp, vertical = 12.dp),
+                    )
+                }
+            }
+            message?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
+            NoopButton(text = "Add a dish or product", fullWidth = true, onClick = onAdd)
+        }
+    }
+}
+
+/** Adds or changes a dish: typed figures, or an estimate from a description and photos. */
+@Composable
+private fun DishEditor(store: FoodStore, original: Dish?, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val key = original?.id ?: "new"
+    var name by remember(key) { mutableStateOf(original?.name.orEmpty()) }
+    var description by remember(key) { mutableStateOf(original?.description.orEmpty()) }
+    var shop by remember(key) { mutableStateOf(original?.store.orEmpty()) }
+    var slots by remember(key) { mutableStateOf(original?.slots ?: setOf(FoodSlot.SNACK)) }
+    var photos by remember(key) { mutableStateOf(original?.photos.orEmpty()) }
+    var basis by remember(key) { mutableStateOf(original?.basis.orEmpty()) }
+    fun text(v: Double?) = v?.let { if (it % 1.0 == 0.0) it.toInt().toString() else "%.1f".format(it) }.orEmpty()
+    var kcal by remember(key) { mutableStateOf(text(original?.macros?.kcal)) }
+    var protein by remember(key) { mutableStateOf(text(original?.macros?.protein)) }
+    var carbs by remember(key) { mutableStateOf(text(original?.macros?.carbs)) }
+    var fat by remember(key) { mutableStateOf(text(original?.macros?.fat)) }
+    var fibre by remember(key) { mutableStateOf(text(original?.macros?.fibre)) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember(key) { mutableStateOf<String?>(null) }
+
+    fun number(t: String): Double? = t.trim().replace(',', '.').toDoubleOrNull()
+    fun addPhoto(path: String?) {
+        if (path == null) message = "That photo could not be read." else photos = (photos + path).takeLast(FoodEstimator.MAX_PHOTOS)
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) addPhoto(store.importPhoto(uri)) }
+    val captureUri = remember { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", store.captureFile()) }
+    val take = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) addPhoto(store.importPhoto(captureUri)) }
+    // The app holds the camera permission for the face scan, and Android then refuses to open the
+    // camera app for a photo unless that permission has been granted, so it is asked for first.
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) runCatching { take.launch(captureUri) }.onFailure { message = "No camera app answered." }
+        else message = "Camera permission was not given. Choose a photo from the gallery instead."
+    }
+
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            PersonalCardLabel(if (original == null) "New dish or product" else "Edit ${original.name}")
+            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                description, { description = it }, label = { Text("What is in it, and how much you have") }, minLines = 2,
+                colors = personalFieldColors(), modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(shop, { shop = it }, label = { Text("Where you buy it (optional)") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.fillMaxWidth())
+            Text("Offer it at", style = NoopType.caption, color = Palette.textSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                for (s in FoodSlot.entries) PersonalChip(s.label, selected = s in slots, modifier = Modifier.weight(1f)) { slots = if (s in slots) slots - s else slots + s }
+            }
+
+            Text("Photos (the product, its nutrition label, or the plate)", style = NoopType.caption, color = Palette.textSecondary)
+            if (photos.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (path in photos) {
+                        val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap() }.getOrNull() }
+                        Box(Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Remove this photo") { photos = photos - path }) {
+                            if (bitmap != null) Image(bitmap, contentDescription = "Photo for $name. Tap to remove.", contentScale = ContentScale.Crop, modifier = Modifier.size(84.dp))
+                        }
+                    }
+                }
+                Text("Tap a photo to remove it.", style = NoopType.caption, color = Palette.textTertiary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                NoopButton(text = "Take photo", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        runCatching { take.launch(captureUri) }.onFailure { message = "No camera app answered." }
+                    } else {
+                        permission.launch(Manifest.permission.CAMERA)
+                    }
+                }
+                NoopButton(text = "Choose photo", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
+                    runCatching { pick.launch("image/*") }.onFailure { message = "No gallery app answered." }
+                }
+            }
+
+            NoopButton(text = if (busy) "Estimating…" else "Estimate with Gemini", fullWidth = true, enabled = !busy) {
+                busy = true
+                message = null
+                scope.launch {
+                    FoodEstimator.estimate(context, name, description, shop, photos)
+                        .onSuccess { e ->
+                            if (name.isBlank()) name = e.name
+                            kcal = text(e.macros.kcal); protein = text(e.macros.protein); carbs = text(e.macros.carbs); fat = text(e.macros.fat); fibre = text(e.macros.fibre)
+                            basis = "Gemini's estimate. ${e.basis}"
+                            message = "Figures filled in. Check them, then save."
+                        }
+                        .onFailure { message = it.message ?: "The estimate did not come back." }
+                    busy = false
+                }
+            }
+            Text(
+                "This sends the name, the description, where you buy it and these photos to Google Gemini, using the Gemini key saved for the AI Coach. " +
+                    "Nothing else is sent, and only when you tap the button.",
+                style = NoopType.caption, color = Palette.textTertiary,
+            )
+
+            Text("One normal portion", style = NoopType.caption, color = Palette.textSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(kcal, { kcal = it; basis = "" }, label = { Text("kcal") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(protein, { protein = it; basis = "" }, label = { Text("Protein g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(carbs, { carbs = it; basis = "" }, label = { Text("Carbs g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(fat, { fat = it; basis = "" }, label = { Text("Fat g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(fibre, { fibre = it; basis = "" }, label = { Text("Fibre g") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.weight(1f))
+                Box(Modifier.weight(1f))
+            }
+            if (basis.isNotBlank()) Text(basis, style = NoopType.caption, color = Palette.textSecondary)
+            message?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                NoopButton(text = "Save", modifier = Modifier.weight(1f)) {
+                    val k = number(kcal); val p = number(protein); val c = number(carbs); val f = number(fat)
+                    val macros = if (k != null && p != null && c != null && f != null) Macros(k, p, c, f, number(fibre) ?: 0.0) else null
+                    when {
+                        name.isBlank() -> message = "Give it a name."
+                        slots.isEmpty() -> message = "Choose when to offer it."
+                        macros == null || !macros.plausible -> message = "Fill in kcal, protein, carbs and fat for one portion, or tap Estimate."
+                        else -> {
+                            store.save(
+                                Dish(
+                                    original?.id ?: UUID.randomUUID().toString(), name.trim(), slots, macros, description.trim(), shop.trim(),
+                                    basis.ifBlank { "Figures typed in by hand." }, photos,
+                                ),
+                            )
+                            onDone()
+                        }
+                    }
+                }
+                NoopButton(text = "Cancel", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f), onClick = onDone)
+            }
+            if (original != null) {
+                Text(
+                    "Delete this dish", style = NoopType.caption, color = Palette.accent,
+                    modifier = Modifier.clickable(onClickLabel = "Delete ${original.name}") { store.delete(original); onDone() }.padding(vertical = 10.dp),
+                )
+                Text("Deleting a dish keeps what you already logged.", style = NoopType.caption, color = Palette.textTertiary)
+            }
+        }
+    }
+}
+
+/**
+ * On Today, straight after "Just eaten": the dishes for that meal, so one more tap says what it was.
+ * The meal's time has already been saved by the button, so this only adds the food.
+ */
+@Composable
+fun FoodQuickPick(slot: FoodSlot, onLogged: (String) -> Unit) {
+    val context = LocalContext.current
+    val store = remember { FoodStore(context) }
+    val dishes = remember(slot) { FoodLogic.dishesFor(store.dishes(), slot) }
+    if (dishes.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(if (slot == FoodSlot.SNACK) "Which snack?" else "What was it?", style = NoopType.caption, color = Palette.textSecondary)
+        for (dish in dishes) {
+            NoopButton(text = dish.name, kind = NoopButtonKind.Secondary, fullWidth = true) {
+                store.add(FoodLogic.entry(dish, slot, Portion.NORMAL, System.currentTimeMillis() / 1000))
+                onLogged("Logged ${dish.name}, ${FoodLogic.whole(dish.macros.kcal)} kcal. Totals are on the Meals screen.")
+            }
+        }
+    }
+}

@@ -1,0 +1,237 @@
+package com.noop.personal
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.roundToInt
+
+/** What a portion holds. Energy in kcal, the rest in grams. */
+data class Macros(val kcal: Double, val protein: Double, val carbs: Double, val fat: Double, val fibre: Double) {
+    operator fun plus(o: Macros) = Macros(kcal + o.kcal, protein + o.protein, carbs + o.carbs, fat + o.fat, fibre + o.fibre)
+    operator fun times(f: Double) = Macros(kcal * f, protein * f, carbs * f, fat * f, fibre * f)
+
+    /** Nothing negative, nothing absurd for one portion, and some energy. */
+    val plausible: Boolean
+        get() = listOf(kcal, protein, carbs, fat, fibre).all { it.isFinite() && it >= 0 } && kcal in 1.0..5000.0 &&
+            protein <= 400 && carbs <= 800 && fat <= 400 && fibre <= 150
+
+    companion object {
+        val ZERO = Macros(0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+enum class FoodSlot(val key: String, val label: String) {
+    BREAKFAST("breakfast", "Breakfast"), LUNCH("lunch", "Lunch"), DINNER("dinner", "Dinner"), SNACK("snack", "Snack");
+
+    /** The meal whose time a dish in this slot sets; a snack sets none. */
+    val meal: Meal? get() = Meal.fromKey(key)
+
+    companion object {
+        fun fromKey(key: String?): FoodSlot? = entries.firstOrNull { it.key == key }
+        fun of(meal: Meal): FoodSlot = fromKey(meal.key) ?: SNACK
+    }
+}
+
+/** How big a helping was, against the dish's normal portion. */
+enum class Portion(val key: String, val label: String, val factor: Double) {
+    SMALL("small", "Small", 0.75), NORMAL("normal", "Normal", 1.0), LARGE("large", "Large", 1.5);
+
+    companion object {
+        fun fromKey(key: String?): Portion = entries.firstOrNull { it.key == key } ?: NORMAL
+    }
+}
+
+/**
+ * A dish or product the wearer eats often, entered once. [macros] is for one normal portion.
+ * [basis] says where the figures came from, so an estimate is never read as a measurement.
+ */
+data class Dish(
+    val id: String,
+    val name: String,
+    val slots: Set<FoodSlot>,
+    val macros: Macros,
+    val description: String = "",
+    val store: String = "",
+    val basis: String = "",
+    val photos: List<String> = emptyList(),
+)
+
+/** One thing eaten: when (epoch seconds), what, how much. The figures are kept as eaten, so editing a dish later does not rewrite history. */
+data class FoodEntry(val at: Long, val dishId: String, val name: String, val slot: FoodSlot, val portion: Portion, val macros: Macros)
+
+/** A day's food added up. */
+data class FoodDay(val total: Macros, val entries: List<FoodEntry>) {
+    /** Share of the day's energy from protein, carbohydrate and fat, in whole percent that sum to 100. Null with nothing eaten. */
+    val split: Triple<Int, Int, Int>? get() = FoodLogic.split(total)
+}
+
+/** What the estimate came back with. */
+data class FoodEstimate(val name: String, val macros: Macros, val basis: String)
+
+object FoodLogic {
+    const val PROTEIN_KCAL = 4.0
+    const val CARB_KCAL = 4.0
+    const val FAT_KCAL = 9.0
+    /** A daily protein aim per kg of body weight for someone training for strength: the common 1.6 g/kg figure. */
+    const val PROTEIN_PER_KG = 1.6
+    const val MAX_DISHES = 200
+    const val MAX_ENTRIES = 5000
+
+    /** Energy share by macronutrient. The three shares are of the energy the macros account for, and sum to 100. */
+    fun split(m: Macros): Triple<Int, Int, Int>? {
+        val p = m.protein * PROTEIN_KCAL
+        val c = m.carbs * CARB_KCAL
+        val f = m.fat * FAT_KCAL
+        val sum = p + c + f
+        if (sum <= 0) return null
+        val protein = (p / sum * 100).roundToInt()
+        val fat = (f / sum * 100).roundToInt()
+        return Triple(protein, 100 - protein - fat, fat)
+    }
+
+    fun day(entries: List<FoodEntry>, day: String, zone: ZoneId): FoodDay {
+        val mine = entries.filter { Instant.ofEpochSecond(it.at).atZone(zone).toLocalDate().toString() == day }.sortedBy { it.at }
+        return FoodDay(mine.fold(Macros.ZERO) { a, e -> a + e.macros }, mine)
+    }
+
+    fun proteinPerKg(total: Macros, weightKg: Double?): Double? = weightKg?.takeIf { it > 20 }?.let { total.protein / it }
+
+    fun proteinTarget(weightKg: Double?): Double? = weightKg?.takeIf { it > 20 }?.let { it * PROTEIN_PER_KG }
+
+    /**
+     * The snack to suggest: when the day is short of its protein aim, the snack that gives the most
+     * protein for its energy; otherwise none. Only the wearer's own snacks are offered.
+     */
+    fun snackSuggestion(dishes: List<Dish>, total: Macros, weightKg: Double?): Pair<Dish, Double>? {
+        val target = proteinTarget(weightKg) ?: return null
+        val short = target - total.protein
+        if (short < 5) return null
+        val best = dishes.filter { FoodSlot.SNACK in it.slots && it.macros.kcal > 0 && it.macros.protein >= 3 }
+            .maxByOrNull { it.macros.protein / it.macros.kcal } ?: return null
+        return best to short
+    }
+
+    /** The dishes offered for a slot: that slot's own first, in the order they were entered. */
+    fun dishesFor(dishes: List<Dish>, slot: FoodSlot): List<Dish> = dishes.filter { slot in it.slots }
+
+    fun entry(dish: Dish, slot: FoodSlot, portion: Portion, at: Long) = FoodEntry(at, dish.id, dish.name, slot, portion, dish.macros * portion.factor)
+
+    /** The slot a snack or meal eaten at this minute of the day most likely belongs to, for the default choice. */
+    fun slotAt(minute: Int): FoodSlot = when {
+        minute < 10 * 60 + 30 -> FoodSlot.BREAKFAST
+        minute < 14 * 60 -> FoodSlot.LUNCH
+        else -> FoodSlot.DINNER
+    }
+
+    fun whole(v: Double): String = v.roundToInt().toString()
+
+    fun line(m: Macros): String = "${whole(m.kcal)} kcal · protein ${whole(m.protein)} g · carbs ${whole(m.carbs)} g · fat ${whole(m.fat)} g"
+
+    // ---- storage ----
+
+    private fun macros(o: JSONObject) = Macros(o.optDouble("kcal", 0.0), o.optDouble("p", 0.0), o.optDouble("c", 0.0), o.optDouble("f", 0.0), o.optDouble("fi", 0.0))
+
+    private fun put(o: JSONObject, m: Macros) = o.put("kcal", m.kcal).put("p", m.protein).put("c", m.carbs).put("f", m.fat).put("fi", m.fibre)
+
+    fun encodeDishes(dishes: List<Dish>): String = JSONArray().apply {
+        for (d in dishes.takeLast(MAX_DISHES)) put(
+            put(JSONObject(), d.macros).put("id", d.id).put("name", d.name).put("slots", JSONArray(d.slots.map { it.key }))
+                .put("desc", d.description).put("store", d.store).put("basis", d.basis).put("photos", JSONArray(d.photos)),
+        )
+    }.toString()
+
+    fun decodeDishes(text: String?): List<Dish> = try {
+        val a = JSONArray(text ?: "[]")
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.getJSONObject(i)
+            val slots = o.optJSONArray("slots")?.let { s -> (0 until s.length()).mapNotNull { FoodSlot.fromKey(s.optString(it)) } }.orEmpty().toSet()
+            val photos = o.optJSONArray("photos")?.let { p -> (0 until p.length()).map { p.optString(it) } }.orEmpty()
+            val id = o.optString("id")
+            if (id.isEmpty() || slots.isEmpty()) null
+            else Dish(id, o.optString("name"), slots, macros(o), o.optString("desc"), o.optString("store"), o.optString("basis"), photos)
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    fun encodeEntries(entries: List<FoodEntry>): String = JSONArray().apply {
+        for (e in entries.sortedBy { it.at }.takeLast(MAX_ENTRIES)) put(
+            put(JSONObject(), e.macros).put("at", e.at).put("dish", e.dishId).put("name", e.name).put("slot", e.slot.key).put("portion", e.portion.key),
+        )
+    }.toString()
+
+    fun decodeEntries(text: String?): List<FoodEntry> = try {
+        val a = JSONArray(text ?: "[]")
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.getJSONObject(i)
+            val slot = FoodSlot.fromKey(o.optString("slot")) ?: return@mapNotNull null
+            FoodEntry(o.getLong("at"), o.optString("dish"), o.optString("name"), slot, Portion.fromKey(o.optString("portion")), macros(o))
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    // ---- the dishes the app starts with ----
+
+    /**
+     * The wearer's breakfast as he described it, worked out from standard food-composition tables
+     * (USDA FoodData Central values per 100 g, rounded). Quantities by volume were converted at the
+     * usual densities, so the totals are an estimate of the recipe, not a measurement of a bowl.
+     */
+    private const val PORRIDGE_REST =
+        "half a cup of water, a quarter cup of unsweetened soy milk, a quarter teaspoon of cinnamon, 2 tbsp wheat germ, " +
+            "1 tbsp flaxseed, 1 tsp dried parsley, 1 tbsp walnuts, 1 tsp beetroot powder, 1 tsp pomegranate, 1 tbsp raisins"
+    private const val TABLES = "Worked out from standard food tables for the recipe as written. An estimate."
+
+    val SEED: List<Dish> = listOf(
+        Dish(
+            "seed-amaranth-porridge", "Amaranth porridge", setOf(FoodSlot.BREAKFAST),
+            Macros(kcal = 397.0, protein = 15.4, carbs = 54.7, fat = 15.0, fibre = 10.2),
+            description = "A quarter cup of amaranth, pressure cooked, with $PORRIDGE_REST.", basis = TABLES,
+        ),
+        Dish(
+            "seed-oat-groat-porridge", "Oat groat porridge", setOf(FoodSlot.BREAKFAST),
+            Macros(kcal = 398.0, protein = 16.7, carbs = 53.9, fat = 14.8, fibre = 11.9),
+            description = "A quarter cup of oat groats, pressure cooked, with $PORRIDGE_REST.", basis = TABLES,
+        ),
+        // A fifth of the batch. Taken as: a medium cauliflower (about 590 g) and broccoli head (about 450 g),
+        // two 10 g stock cubes, two cups of shredded caldo verde greens, two cups of cooked beans, unsweetened soy milk.
+        Dish(
+            "seed-broccoli-cauliflower-bean-soup", "Broccoli, cauliflower and bean soup", setOf(FoodSlot.LUNCH),
+            Macros(kcal = 196.0, protein = 14.1, carbs = 32.5, fat = 2.9, fibre = 10.6),
+            description = "2 cups from a batch of about 10 cups: 1 cauliflower, 1 broccoli head, 2 vegetable stock cubes, 2 cups caldo verde greens, " +
+                "2 cups cooked cannellini beans, 1 cup soya milk, 6 cups water.",
+            basis = TABLES,
+        ),
+    )
+
+    // ---- the estimate ----
+
+    const val ESTIMATE_INSTRUCTION =
+        "You estimate the nutrition of one portion of a food for a personal food diary. You are given a description " +
+            "and sometimes photos: a product's packaging, its nutrition label, or a plate of food. If a nutrition label " +
+            "is readable, use its figures and scale them to the portion described; if no portion is described, use the " +
+            "label's serving size, or a typical single serving. If there is no label, estimate from typical food " +
+            "composition. Reply with JSON only, with these keys: name (a short name for the food), kcal, protein_g, " +
+            "carbs_g, fat_g, fibre_g (numbers for ONE portion), and basis (one or two plain sentences saying the " +
+            "portion you assumed and whether the figures come from a label or are an estimate)."
+
+    fun estimateRequest(name: String, description: String, store: String): String = buildString {
+        append("Food: ").append(name.ifBlank { "not named" }).append('\n')
+        if (description.isNotBlank()) append("Description and portion: ").append(description.trim()).append('\n')
+        if (store.isNotBlank()) append("Bought at: ").append(store.trim()).append('\n')
+    }
+
+    /** Reads the model's reply. Accepts the JSON bare or inside a code fence; null when the figures are missing or implausible. */
+    fun parseEstimate(reply: String): FoodEstimate? = try {
+        val start = reply.indexOf('{')
+        val end = reply.lastIndexOf('}')
+        val o = JSONObject(reply.substring(start, end + 1))
+        fun n(key: String): Double = o.optDouble(key, Double.NaN)
+        val m = Macros(n("kcal"), n("protein_g"), n("carbs_g"), n("fat_g"), n("fibre_g").let { if (it.isNaN()) 0.0 else it })
+        if (m.plausible) FoodEstimate(o.optString("name").trim(), m, o.optString("basis").trim()) else null
+    } catch (_: Exception) {
+        null
+    }
+}

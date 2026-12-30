@@ -67,6 +67,12 @@ fun MealsScreen(viewModel: AppViewModel) {
 
     ScreenScaffold(title = "Meals", subtitle = "When you eat, and what follows") {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+            // What was eaten, on top of when. Logging a meal's dish saves that meal's time the same way the button below does.
+            FoodCards(onMealLogged = { meal, minute ->
+                store.setOverride(meal, minute, LocalDate.now().toString())
+                runCatching { MovementReminder.scheduleMeals(context) }
+                meals = store.meals()
+            })
             LogMealCard(
                 config = store.config(),
                 todayMeals = meals.filter { MealInsights.dayKey(it.at, zone) == LocalDate.now().toString() }.sortedBy { it.at },
