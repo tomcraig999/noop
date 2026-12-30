@@ -109,18 +109,61 @@ class FoodTest {
         assertFalse(Macros(0.0, 0.0, 0.0, 0.0, 0.0).plausible)
     }
 
-    @Test fun theRequestCarriesOnlyTheDishTextAndItsPhotos() {
-        val body = JSONObject(FoodEstimator.body("Mushroom pate", "a tablespoon on toast", "Gleba", listOf("AAAA", "BBBB", "CCCC", "DDDD")))
+    private val asked = "Food: Mushroom pate\nDescription and portion: a tablespoon on toast\nBought at: Gleba\n"
+    private val four = listOf("AAAA", "BBBB", "CCCC", "DDDD")
+
+    @Test fun theGeminiRequestCarriesOnlyTheDishTextAndItsPhotos() {
+        val body = JSONObject(FoodEstimator.geminiBody("Mushroom pate", "a tablespoon on toast", "Gleba", four))
         val parts = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
-        assertEquals("Food: Mushroom pate\nDescription and portion: a tablespoon on toast\nBought at: Gleba\n", parts.getJSONObject(0).getString("text"))
+        assertEquals(asked, parts.getJSONObject(0).getString("text"))
         // At most three photos go, each as an inline JPEG.
         assertEquals(1 + FoodEstimator.MAX_PHOTOS, parts.length())
         assertEquals("image/jpeg", parts.getJSONObject(1).getJSONObject("inline_data").getString("mime_type"))
         assertEquals("application/json", body.getJSONObject("generationConfig").getString("responseMimeType"))
         assertEquals(setOf("system_instruction", "contents", "generationConfig"), body.keys().asSequence().toSet())
-        val reply = """{"candidates":[{"content":{"parts":[{"text":"{\"kcal\": 90, "},{"text":"\"protein_g\": 9, \"carbs_g\": 4, \"fat_g\": 4}"}]}}]}"""
-        assertNotNull(FoodLogic.parseEstimate(FoodEstimator.replyText(reply)))
-        assertEquals("", FoodEstimator.replyText("{}"))
+    }
+
+    @Test fun theOpenAiRequestSendsPhotosAsDataAddressesAndNoRejectedSettings() {
+        val body = JSONObject(FoodEstimator.openAiBody("gpt-5-mini", "Mushroom pate", "a tablespoon on toast", "Gleba", four, jsonMode = true))
+        // The newer models refuse temperature and max_tokens, so neither is sent.
+        assertEquals(setOf("model", "messages", "response_format"), body.keys().asSequence().toSet())
+        assertEquals("gpt-5-mini", body.getString("model"))
+        val messages = body.getJSONArray("messages")
+        assertEquals("system", messages.getJSONObject(0).getString("role"))
+        assertTrue("JSON mode needs the word in the instructions", messages.getJSONObject(0).getString("content").contains("JSON"))
+        val content = messages.getJSONObject(1).getJSONArray("content")
+        assertEquals(asked, content.getJSONObject(0).getString("text"))
+        assertEquals(1 + FoodEstimator.MAX_PHOTOS, content.length())
+        assertEquals("data:image/jpeg;base64,AAAA", content.getJSONObject(1).getJSONObject("image_url").getString("url"))
+        // A custom server gets the same shape without the JSON-mode switch it may not know.
+        assertFalse(JSONObject(FoodEstimator.openAiBody("llava", "x", "", "", emptyList(), jsonMode = false)).has("response_format"))
+        assertEquals("http://localhost:11434/v1/chat/completions", FoodEstimator.customChatUrl("http://localhost:11434/v1/"))
+        assertEquals("http://host/v1/chat/completions", FoodEstimator.customChatUrl("http://host/v1/chat/completions"))
+    }
+
+    @Test fun theAnthropicRequestPutsPhotosBeforeTheText() {
+        val body = JSONObject(FoodEstimator.anthropicBody("claude-sonnet-4-6", "Mushroom pate", "a tablespoon on toast", "Gleba", four))
+        assertEquals(setOf("model", "max_tokens", "system", "messages"), body.keys().asSequence().toSet())
+        val content = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+        assertEquals(FoodEstimator.MAX_PHOTOS + 1, content.length())
+        val source = content.getJSONObject(0).getJSONObject("source")
+        assertEquals(listOf("base64", "image/jpeg", "AAAA"), listOf(source.getString("type"), source.getString("media_type"), source.getString("data")))
+        assertEquals(asked, content.getJSONObject(FoodEstimator.MAX_PHOTOS).getString("text"))
+    }
+
+    @Test fun eachProvidersReplyIsReadInItsOwnShape() {
+        val figures = """{\"kcal\": 90, \"protein_g\": 9, \"carbs_g\": 4, \"fat_g\": 4}"""
+        val gemini = """{"candidates":[{"content":{"parts":[{"text":"{\"kcal\": 90, "},{"text":"\"protein_g\": 9, \"carbs_g\": 4, \"fat_g\": 4}"}]}}]}"""
+        val openAi = """{"choices":[{"message":{"role":"assistant","content":"$figures"}}]}"""
+        val anthropic = """{"content":[{"type":"text","text":"$figures"}]}"""
+        val expected = Macros(90.0, 9.0, 4.0, 4.0, 0.0)
+        assertEquals(expected, FoodLogic.parseEstimate(FoodEstimator.replyText(com.noop.ai.AiProvider.GEMINI, gemini))!!.macros)
+        assertEquals(expected, FoodLogic.parseEstimate(FoodEstimator.replyText(com.noop.ai.AiProvider.OPENAI, openAi))!!.macros)
+        assertEquals(expected, FoodLogic.parseEstimate(FoodEstimator.replyText(com.noop.ai.AiProvider.CUSTOM, openAi))!!.macros)
+        assertEquals(expected, FoodLogic.parseEstimate(FoodEstimator.replyText(com.noop.ai.AiProvider.ANTHROPIC, anthropic))!!.macros)
+        // One provider's reply read as another's gives nothing, not a wrong figure.
+        assertEquals("", FoodEstimator.replyText(com.noop.ai.AiProvider.OPENAI, gemini))
+        for (p in com.noop.ai.AiProvider.entries) assertEquals("", FoodEstimator.replyText(p, "{}"))
     }
 
     @Test fun theExportGivesEachDaysTotalsSplitAndItems() {
@@ -146,5 +189,22 @@ class FoodTest {
         assertEquals("Amaranth porridge", first.getString("what"))
         assertEquals("breakfast", first.getString("eaten_as"))
         assertTrue(PersonalBackup.FILES.contains(FoodStore.PREFS))
+    }
+
+    @Test fun anEntryCanBeLoggedForEarlierAndMovedWithoutChangingWhatItWas() {
+        val day = LocalDate.parse("2026-12-30")
+        assertEquals(at("2026-12-30", 8), FoodLogic.atMinute(day, 8 * 60, utc))
+        // The reported fault: porridge logged at 11:49 that was eaten at about 08:00.
+        val logged = FoodLogic.entry(porridge, FoodSlot.BREAKFAST, Portion.NORMAL, at("2026-12-30", 11, 49))
+        val moved = FoodLogic.retime(logged, 8 * 60, utc)
+        assertEquals(at("2026-12-30", 8), moved.at)
+        assertEquals(8 * 60, FoodLogic.minuteOf(moved.at, utc))
+        assertEquals(logged.copy(at = moved.at), moved)
+        // It stays on its own day, and the day's totals do not change.
+        assertEquals(FoodLogic.day(listOf(logged), "2026-12-30", utc).total, FoodLogic.day(listOf(moved), "2026-12-30", utc).total)
+        // A time later than now is held at now; an earlier one is kept.
+        assertEquals(11 * 60 + 49, FoodLogic.notAfterNow(15 * 60, 11 * 60 + 49))
+        assertEquals(8 * 60, FoodLogic.notAfterNow(8 * 60, 11 * 60 + 49))
+        assertEquals(FoodSlot.BREAKFAST, FoodLogic.slotAt(8 * 60))
     }
 }

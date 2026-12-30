@@ -24,7 +24,8 @@ enum class AiProvider(
 ) {
     OPENAI(
         displayName = "OpenAI",
-        defaultModel = "gpt-5-mini",
+        // Fork-only: OpenAI's release notes (17 Nov 2026) name gpt-6.2-sol for Chat Completions; upstream's default was gpt-5-mini.
+        defaultModel = "gpt-6.2-sol",
         // Pinned ids, not aliases: OpenAI has no stable per-tier "-latest" alias the way Gemini does
         // (#400), so this list is bumped by hand. The live /models refresh stays the authority for
         // anything released after this.
@@ -35,6 +36,15 @@ enum class AiProvider(
         // temperature. One extra round trip on the first message, not a per-model table to maintain.
         // Twin of the Swift `AIProvider.modelOptions`.
         models = listOf(
+            // Fork-only: the current families from OpenAI's models page (December 2026), newest first.
+            // The Refresh button still pulls the live list, which is the authority.
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+            "gpt-5.5",
+            "gpt-5.4-mini",
             "gpt-5",
             "gpt-5-mini",
             "gpt-5-nano",
@@ -51,8 +61,13 @@ enum class AiProvider(
     ),
     ANTHROPIC(
         displayName = "Anthropic",
-        defaultModel = "claude-sonnet-4-6",
+        // Fork-only: the current model ids, ahead of the ones upstream pinned.
+        defaultModel = "claude-sonnet-5-5",
         models = listOf(
+            "claude-fable-5-2",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
             "claude-opus-4-8",
             "claude-sonnet-4-6",
             "claude-haiku-4-5-20251001",

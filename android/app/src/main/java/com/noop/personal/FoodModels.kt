@@ -124,6 +124,18 @@ object FoodLogic {
         else -> FoodSlot.DINNER
     }
 
+    /** Epoch seconds for [minute] of the day on [day]. */
+    fun atMinute(day: java.time.LocalDate, minute: Int, zone: ZoneId): Long = day.atStartOfDay(zone).toEpochSecond() + minute.coerceIn(0, 24 * 60 - 1) * 60L
+
+    fun minuteOf(at: Long, zone: ZoneId): Int = Instant.ofEpochSecond(at).atZone(zone).toLocalTime().toSecondOfDay() / 60
+
+    /** The same entry moved to [minute] of its own day. Its food and figures are untouched. */
+    fun retime(entry: FoodEntry, minute: Int, zone: ZoneId): FoodEntry =
+        entry.copy(at = atMinute(Instant.ofEpochSecond(entry.at).atZone(zone).toLocalDate(), minute, zone))
+
+    /** A time today cannot be later than now: something eaten "at 15:00" at 11:49 is a slip, so it is held at now. */
+    fun notAfterNow(minute: Int, nowMinute: Int): Int = minute.coerceAtMost(nowMinute)
+
     fun whole(v: Double): String = v.roundToInt().toString()
 
     fun line(m: Macros): String = "${whole(m.kcal)} kcal · protein ${whole(m.protein)} g · carbs ${whole(m.carbs)} g · fat ${whole(m.fat)} g"
