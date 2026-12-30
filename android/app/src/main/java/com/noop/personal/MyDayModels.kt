@@ -134,6 +134,10 @@ object MyDayLogic {
     fun stepMinute(minute: Int, delta: Int): Int = (((minute + delta) % (24 * 60)) + 24 * 60) % (24 * 60)
 
     /** A stable id for a new supplement: a slug of its name, suffixed when the slug is already used. */
+    /** The stack with [item] in it: in place of the item that has its id, or added at the end. A changed item keeps its place and its id. */
+    fun withSupplement(stack: List<Supplement>, item: Supplement): List<Supplement> =
+        if (stack.any { it.id == item.id }) stack.map { if (it.id == item.id) item else it } else stack + item
+
     fun newId(existing: Set<String>, name: String): String {
         val slug = name.trim().lowercase().map { if (it.isLetterOrDigit()) it else '-' }.joinToString("")
             .trim('-').replace(Regex("-+"), "-").ifEmpty { "item" }

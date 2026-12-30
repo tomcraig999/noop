@@ -226,6 +226,15 @@ object FoodEstimator {
             }
         }
 
+    /** Reads a supplement from photos of its label: its name, one serving, and what that serving contains. Sends only the photos. */
+    suspend fun supplementLabel(context: Context, photoPaths: List<String>): Result<SupplementContent> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (provider, reply) = ask(context, FoodNutrients.LABEL_INSTRUCTION + FoodNutrients.KEY_LIST + ".", "Read this supplement's label.", photoPaths)
+                FoodNutrients.parseLabel(reply) ?: throw Exception("${provider.displayName} could not read a supplement from that photo. Try a sharper photo of the label.")
+            }
+        }
+
     /** Works out what one dose of each item in the stack contains. Sends only the items' names and doses. */
     suspend fun supplements(context: Context, stack: List<Supplement>): Result<Map<String, SupplementContent>> =
         withContext(Dispatchers.IO) {

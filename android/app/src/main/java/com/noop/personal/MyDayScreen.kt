@@ -454,16 +454,60 @@ private fun StackEditor(
     onAllowNotifications: () -> Unit,
     onChange: (MyDayConfig) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val food = remember { FoodStore(context) }
     var name by remember { mutableStateOf("") }
     var dose by remember { mutableStateOf("") }
     var slot by remember { mutableStateOf(DaySlot.MORNING) }
+    // The stack item being changed, or null while adding a new one. Its id is kept, so its history stays with it.
+    var editingId by remember { mutableStateOf<String?>(null) }
+    // What a label photo gave for the item in the form, kept on saving if the dose is left as the label's serving.
+    var fromLabel by remember { mutableStateOf<SupplementContent?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val ai = remember { FoodEstimator.provider(context) }
+    fun clear() { name = ""; dose = ""; editingId = null; fromLabel = null }
 
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            PersonalCardLabel("Add a supplement")
+            PersonalCardLabel(if (editingId == null) "Add a supplement" else "Change a supplement")
+            if (editingId == null) {
+                Text("Photograph the label to fill this in, or type it.", style = NoopType.caption, color = Palette.textSecondary)
+                PhotoButtons(
+                    food,
+                    onPhoto = { path ->
+                        if (path == null) {
+                            note = "That photo could not be read."
+                        } else {
+                            busy = true
+                            note = "Reading the label…"
+                            scope.launch {
+                                FoodEstimator.supplementLabel(context, listOf(path))
+                                    .onSuccess { read ->
+                                        name = read.name
+                                        dose = read.dose
+                                        fromLabel = read
+                                        note = "Read from the label. ${read.basis} Check the name and dose, then add it."
+                                    }
+                                    .onFailure { note = it.message ?: "The label could not be read." }
+                                // The photo was only needed for the reading.
+                                runCatching { java.io.File(path).delete() }
+                                busy = false
+                            }
+                        }
+                    },
+                    onMessage = { note = it },
+                )
+                Text(
+                    (ai?.let { "A photo is sent to ${it.displayName}, the service your AI Coach uses, to be read. " } ?: "Reading a photo needs the AI Coach to have a key saved. ") +
+                        "Nothing else is sent, and only when you take or choose one.",
+                    style = NoopType.caption, color = Palette.textTertiary,
+                )
+            }
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it.take(60) },
+                onValueChange = { name = it.take(FoodNutrients.MAX_NAME) },
                 label = { Text("Name") },
                 singleLine = true,
                 colors = fieldColors(),
@@ -471,7 +515,7 @@ private fun StackEditor(
             )
             OutlinedTextField(
                 value = dose,
-                onValueChange = { dose = it.take(30) },
+                onValueChange = { dose = it.take(FoodNutrients.MAX_DOSE) },
                 label = { Text("Dose (optional), e.g. 400 mg") },
                 singleLine = true,
                 colors = fieldColors(),
@@ -486,14 +530,28 @@ private fun StackEditor(
                     ) { slot = option }
                 }
             }
-            NoopButton(text = "Add to my stack", fullWidth = true, enabled = name.isNotBlank()) {
+            note?.let { Text(it, style = NoopType.caption, color = Palette.textSecondary) }
+            NoopButton(text = if (editingId == null) "Add to my stack" else "Save changes", fullWidth = true, enabled = name.isNotBlank() && !busy) {
                 val trimmed = name.trim()
                 if (trimmed.isNotEmpty()) {
-                    val id = MyDayLogic.newId(config.supplements.map { it.id }.toSet(), trimmed)
-                    onChange(config.copy(supplements = config.supplements + Supplement(id, trimmed, dose.trim(), slot)))
-                    name = ""
-                    dose = ""
+                    val id = editingId ?: MyDayLogic.newId(config.supplements.map { it.id }.toSet(), trimmed)
+                    val item = Supplement(id, trimmed, dose.trim(), slot)
+                    onChange(config.copy(supplements = MyDayLogic.withSupplement(config.supplements, item)))
+                    // What the label said one serving contains goes with the item, as long as the dose is still that serving.
+                    val known = food.supplementContents()
+                    val keep = FoodNutrients.contentToKeep(fromLabel, item.name, item.dose)
+                    if (keep != null) food.saveSupplementContents(known + (id to keep))
+                    note = when {
+                        keep != null -> "Saved, with what one dose contains from its label."
+                        editingId != null && known[id]?.let { it.dose != item.dose || it.name != item.name } == true ->
+                            "Saved. Its contents will be worked out again for the new dose: open Vitamins or Minerals on the Meals screen."
+                        else -> "Saved."
+                    }
+                    clear()
                 }
+            }
+            if (editingId != null) {
+                NoopButton(text = "Cancel", kind = NoopButtonKind.Secondary, fullWidth = true) { clear(); note = null }
             }
         }
     }
@@ -507,8 +565,13 @@ private fun StackEditor(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(s.name, style = NoopType.body, color = Palette.textPrimary)
+                        Column(
+                            modifier = Modifier.weight(1f).clickable(onClickLabel = "Change ${s.name}") {
+                                name = s.name; dose = s.dose; slot = s.slot; editingId = s.id; fromLabel = null
+                                note = "Change the dose, name or time above, then save."
+                            },
+                        ) {
+                            Text(s.name, style = NoopType.body, color = if (s.id == editingId) Palette.accent else Palette.textPrimary)
                             Text(
                                 if (s.dose.isBlank()) s.slot.label else "${s.slot.label} · ${s.dose}",
                                 style = NoopType.caption,
@@ -529,7 +592,7 @@ private fun StackEditor(
                     }
                 }
                 Text(
-                    "Removing an item keeps what you already logged for it.",
+                    "Tap an item to change its dose, name or time. Removing an item keeps what you already logged for it.",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )

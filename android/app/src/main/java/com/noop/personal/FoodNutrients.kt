@@ -183,6 +183,36 @@ object FoodNutrients {
             "with, where ug means micrograms; leave out keys that are zero) and basis (one short plain sentence on what " +
             "you assumed). Keys: "
 
+    const val LABEL_INSTRUCTION =
+        "You are shown photos of a food supplement's packaging: the front, the supplement facts panel, or both. Read what " +
+            "it is and what one serving contains. Reply with JSON only, with these keys: name (the product's name with its " +
+            "brand, at most 60 characters), dose (one serving exactly as the label gives it, such as 2 capsules or 1 scoop " +
+            "(5 g), at most 40 characters), detail (an object giving what that ONE serving contains, using only the keys " +
+            "listed, numbers in the unit each key ends with, where ug means micrograms; convert IU to micrograms or " +
+            "milligrams; leave out anything the label does not state) and basis (one short plain sentence naming the " +
+            "serving and the main contents you read). If the photos do not show a supplement, reply with an empty name. Keys: "
+
+    const val MAX_NAME = 60
+    const val MAX_DOSE = 40
+
+    /** What a label photo gave: the name and serving as printed, and one serving's contents. Null when nothing usable was read. */
+    fun parseLabel(reply: String): SupplementContent? = try {
+        val o = JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1))
+        val name = o.optString("name").trim().take(MAX_NAME)
+        if (name.isEmpty()) null
+        else SupplementContent(name, o.optString("dose").trim().take(MAX_DOSE), sane(read(o.optJSONObject("detail")), null, SUPPLEMENT_MAX_TIMES), o.optString("basis").trim())
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * What to keep of a label's contents when the item is saved: they hold only if the dose saved is
+     * the serving they were read for. A changed dose means a different amount, so nothing is kept and
+     * the contents are worked out afresh later.
+     */
+    fun contentToKeep(read: SupplementContent?, savedName: String, savedDose: String): SupplementContent? =
+        read?.takeIf { it.dose == savedDose }?.copy(name = savedName)
+
     fun supplementRequest(stack: List<Supplement>): String = stack.joinToString("\n") { "id ${it.id}: ${it.name.trim()}, dose: ${it.dose.trim().ifBlank { "not stated" }}" }
 
     /** A supplement may be many times a daily reference (B12 commonly is), so the cap is wide; it still refuses nonsense. */

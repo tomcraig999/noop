@@ -489,6 +489,36 @@ private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Double, Int)
     }
 }
 
+/**
+ * "Take photo" and "Choose photo". [onPhoto] gets the path of the imported copy, or null when the
+ * picture could not be read. Shared by the dish editor and the supplement stack.
+ */
+@Composable
+internal fun PhotoButtons(store: FoodStore, onPhoto: (String?) -> Unit, onMessage: (String) -> Unit) {
+    val context = LocalContext.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) onPhoto(store.importPhoto(uri)) }
+    val captureUri = remember { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", store.captureFile()) }
+    val take = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) onPhoto(store.importPhoto(captureUri)) }
+    // The app holds the camera permission for the face scan, and Android then refuses to open the
+    // camera app for a photo unless that permission has been granted, so it is asked for first.
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) runCatching { take.launch(captureUri) }.onFailure { onMessage("No camera app answered.") }
+        else onMessage("Camera permission was not given. Choose a photo from the gallery instead.")
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        NoopButton(text = "Take photo", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                runCatching { take.launch(captureUri) }.onFailure { onMessage("No camera app answered.") }
+            } else {
+                permission.launch(Manifest.permission.CAMERA)
+            }
+        }
+        NoopButton(text = "Choose photo", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
+            runCatching { pick.launch("image/*") }.onFailure { onMessage("No gallery app answered.") }
+        }
+    }
+}
+
 /** How many of the dish's portions were eaten, in quarter steps. */
 @Composable
 private fun PortionsRow(amount: Double, onChange: (Double) -> Unit) {
@@ -542,16 +572,6 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
     fun addPhoto(path: String?) {
         if (path == null) message = "That photo could not be read." else photos = (photos + path).takeLast(FoodEstimator.MAX_PHOTOS)
     }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) addPhoto(store.importPhoto(uri)) }
-    val captureUri = remember { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", store.captureFile()) }
-    val take = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) addPhoto(store.importPhoto(captureUri)) }
-    // The app holds the camera permission for the face scan, and Android then refuses to open the
-    // camera app for a photo unless that permission has been granted, so it is asked for first.
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) runCatching { take.launch(captureUri) }.onFailure { message = "No camera app answered." }
-        else message = "Camera permission was not given. Choose a photo from the gallery instead."
-    }
-
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             PersonalCardLabel(if (original == null) "New dish or product" else "Edit ${original.name}")
@@ -578,18 +598,7 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                 }
                 Text("Tap a photo to remove it.", style = NoopType.caption, color = Palette.textTertiary)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NoopButton(text = "Take photo", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                        runCatching { take.launch(captureUri) }.onFailure { message = "No camera app answered." }
-                    } else {
-                        permission.launch(Manifest.permission.CAMERA)
-                    }
-                }
-                NoopButton(text = "Choose photo", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
-                    runCatching { pick.launch("image/*") }.onFailure { message = "No gallery app answered." }
-                }
-            }
+            PhotoButtons(store, onPhoto = { addPhoto(it) }, onMessage = { message = it })
 
             val ai = remember { FoodEstimator.provider(context) }
             NoopButton(text = if (busy) "Estimating…" else "Estimate with AI", fullWidth = true, enabled = !busy) {

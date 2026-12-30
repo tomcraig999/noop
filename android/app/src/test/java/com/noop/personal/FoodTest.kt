@@ -387,4 +387,36 @@ class FoodTest {
         assertTrue(FoodLogic.newSeeds(FoodLogic.SEED.map { it.id }.toSet()).isEmpty())
         assertTrue(FoodLogic.SEED.map { it.id }.containsAll(FoodLogic.FIRST_SEED_IDS))
     }
+
+    @Test fun aSupplementsDoseCanBeChangedInPlaceKeepingItsIdAndHistory() {
+        val stack = listOf(Supplement("mag", "Magnesium glycinate", "400 mg", DaySlot.EVENING), Supplement("d3", "Vitamin D3", "2000 IU", DaySlot.MORNING))
+        val changed = MyDayLogic.withSupplement(stack, Supplement("mag", "Magnesium glycinate", "200 mg", DaySlot.EVENING))
+        assertEquals(listOf("mag", "d3"), changed.map { it.id })
+        assertEquals("200 mg", changed.first().dose)
+        // A new id is added at the end.
+        assertEquals(listOf("mag", "d3", "zinc"), MyDayLogic.withSupplement(stack, Supplement("zinc", "Zinc", "15 mg", DaySlot.EVENING)).map { it.id })
+        // The contents worked out for 400 mg are not used for 200 mg.
+        val known = mapOf("mag" to SupplementContent("Magnesium glycinate", "400 mg", mapOf("magnesium_mg" to 56.0), ""))
+        assertNull(FoodNutrients.contentFor(changed.first(), known))
+    }
+
+    @Test fun aLabelPhotoGivesTheNameTheServingAndWhatItContains() {
+        val reply = """{"name": "Solgar Magnesium Citrate", "dose": "2 tablets", "detail": {"magnesium_mg": 400, "made_up": 9, "vitamin_d_ug": -1}, "basis": "Per 2 tablets: 400 mg magnesium."}"""
+        val read = FoodNutrients.parseLabel(reply)!!
+        assertEquals("Solgar Magnesium Citrate", read.name)
+        assertEquals("2 tablets", read.dose)
+        assertEquals(mapOf("magnesium_mg" to 400.0), read.detail)
+        // Saved with the label's serving: the contents go with it, under the name as saved.
+        assertEquals(read.copy(name = "Magnesium citrate"), FoodNutrients.contentToKeep(read, "Magnesium citrate", "2 tablets"))
+        // Saved as one tablet where the label was read for two: nothing is kept, so half is not counted as a whole.
+        assertNull(FoodNutrients.contentToKeep(read, "Solgar Magnesium Citrate", "1 tablet"))
+        assertNull(FoodNutrients.contentToKeep(null, "x", "y"))
+        // Not a supplement, or unreadable.
+        assertNull(FoodNutrients.parseLabel("""{"name": "", "dose": "", "detail": {}}"""))
+        assertNull(FoodNutrients.parseLabel("no label here"))
+        // Long text is held to the form's limits.
+        val long = FoodNutrients.parseLabel("""{"name": "${"N".repeat(90)}", "dose": "${"d".repeat(70)}", "detail": {}}""")!!
+        assertEquals(FoodNutrients.MAX_NAME to FoodNutrients.MAX_DOSE, long.name.length to long.dose.length)
+        for (n in FoodNutrients.ALL) assertTrue(n.key, (FoodNutrients.LABEL_INSTRUCTION + FoodNutrients.KEY_LIST).contains(n.key))
+    }
 }
