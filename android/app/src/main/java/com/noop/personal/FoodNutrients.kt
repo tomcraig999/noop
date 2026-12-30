@@ -3,7 +3,7 @@ package com.noop.personal
 import org.json.JSONObject
 
 enum class NutrientGroup(val title: String) {
-    PROTEIN("Protein: essential amino acids"),
+    PROTEIN("Protein: amino acids"),
     FAT("Fat: what kind"),
     CARBS("Carbohydrate: sugars and fibre"),
     VITAMINS("Vitamins"),
@@ -18,7 +18,7 @@ enum class NutrientGroup(val title: String) {
 class Nutrient(val key: String, val label: String, val unit: String, val group: NutrientGroup, val perDay: Double? = null, val mgPerKg: Double? = null)
 
 /** What one supplement in the stack contains per dose, and what that was worked out from. */
-data class SupplementContent(val name: String, val dose: String, val detail: Map<String, Double>, val basis: String)
+data class SupplementContent(val name: String, val dose: String, val detail: Map<String, Double>, val basis: String, val version: Int = FoodNutrients.VERSION)
 
 /** A day's breakdown: every nutrient's total, the part of it that came from supplements, and what could not be counted. */
 data class DayDetail(
@@ -28,6 +28,8 @@ data class DayDetail(
     val foodsWithout: List<String>,
     /** Supplements ticked today whose contents have not been worked out, so they are missing too. */
     val supplementsWithout: List<String>,
+    /** Foods eaten today whose breakdown was worked out before the list last grew: counted, but short of the newer figures. */
+    val foodsOutdated: List<String> = emptyList(),
 )
 
 object FoodNutrients {
@@ -49,6 +51,9 @@ object FoodNutrients {
         aa("threonine_g", "Threonine", 15.0),
         aa("tryptophan_g", "Tryptophan", 4.0),
         aa("valine_g", "Valine", 26.0),
+        // Not essential, so there is no requirement to set them against; shown as plain totals.
+        Nutrient("glycine_g", "Glycine", "g", NutrientGroup.PROTEIN),
+        Nutrient("arginine_g", "Arginine", "g", NutrientGroup.PROTEIN),
         Nutrient("saturated_g", "Saturated", "g", NutrientGroup.FAT, perDay = 20.0),
         Nutrient("monounsaturated_g", "Monounsaturated", "g", NutrientGroup.FAT),
         Nutrient("polyunsaturated_g", "Polyunsaturated", "g", NutrientGroup.FAT),
@@ -76,6 +81,13 @@ object FoodNutrients {
         Nutrient("salt_g", "Salt", "g", NutrientGroup.MINERALS, perDay = 6.0),
     )
     private val BY_KEY = ALL.associateBy { it.key }
+
+    /**
+     * Goes up whenever the list above gains a figure. A breakdown worked out under an earlier list lacks
+     * the new figures, so it is flagged for working out again and never read as "this food has none".
+     * 2: glycine and arginine added.
+     */
+    const val VERSION = 2
 
     fun of(group: NutrientGroup): List<Nutrient> = ALL.filter { it.group == group }
 
@@ -146,9 +158,12 @@ object FoodNutrients {
         val totals = HashMap<String, Double>()
         val supplements = HashMap<String, Double>()
         val foodsWithout = LinkedHashSet<String>()
+        val foodsOutdated = LinkedHashSet<String>()
         for (e in entries) {
-            val detail = byId[e.dishId]?.detail.orEmpty()
+            val dish = byId[e.dishId]
+            val detail = dish?.detail.orEmpty()
             if (detail.isEmpty()) { foodsWithout.add(e.name); continue }
+            if (dish != null && dish.detailVersion < VERSION) foodsOutdated.add(e.name)
             for ((k, v) in detail) totals[k] = (totals[k] ?: 0.0) + v * e.amount
         }
         val supplementsWithout = ArrayList<String>()
@@ -159,7 +174,7 @@ object FoodNutrients {
                 supplements[k] = (supplements[k] ?: 0.0) + v
             }
         }
-        return DayDetail(totals, supplements, foodsWithout.toList(), supplementsWithout)
+        return DayDetail(totals, supplements, foodsWithout.toList(), supplementsWithout, foodsOutdated.toList())
     }
 
     /** The keys as the estimate is asked for them, with the two amino-acid pairs spelled out. */
@@ -235,14 +250,15 @@ object FoodNutrients {
     }
 
     fun encodeSupplements(map: Map<String, SupplementContent>): String = JSONObject().apply {
-        for ((id, c) in map) put(id, JSONObject().put("name", c.name).put("dose", c.dose).put("basis", c.basis).put("detail", write(c.detail)))
+        for ((id, c) in map) put(id, JSONObject().put("name", c.name).put("dose", c.dose).put("basis", c.basis).put("v", c.version).put("detail", write(c.detail)))
     }.toString()
 
     fun decodeSupplements(text: String?): Map<String, SupplementContent> = try {
         val o = JSONObject(text ?: "{}")
         o.keys().asSequence().associateWith { id ->
             val c = o.getJSONObject(id)
-            SupplementContent(c.optString("name"), c.optString("dose"), read(c.optJSONObject("detail")), c.optString("basis"))
+            // Contents stored before versions were recorded were worked out under the first list.
+            SupplementContent(c.optString("name"), c.optString("dose"), read(c.optJSONObject("detail")), c.optString("basis"), c.optInt("v", 1))
         }
     } catch (_: Exception) {
         emptyMap()
@@ -250,8 +266,9 @@ object FoodNutrients {
 
     /**
      * The contents to use for a stack item: what was worked out for it, as long as its name and dose
-     * are still the ones that was worked out from. A changed dose makes the old figures wrong, so they are not used.
+     * are still the ones that was worked out from and it was worked out under the current list. A changed
+     * dose makes the old figures wrong, and an older list lacks the newer figures, so neither is used.
      */
     fun contentFor(s: Supplement, known: Map<String, SupplementContent>): SupplementContent? =
-        known[s.id]?.takeIf { it.name == s.name && it.dose == s.dose }
+        known[s.id]?.takeIf { it.name == s.name && it.dose == s.dose && it.version == VERSION }
 }

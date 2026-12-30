@@ -48,6 +48,8 @@ data class Dish(
     val photos: List<String> = emptyList(),
     /** The finer breakdown of one portion, keyed as in [FoodNutrients.ALL]. Empty until it has been estimated. */
     val detail: Map<String, Double> = emptyMap(),
+    /** The [FoodNutrients.VERSION] the breakdown was worked out under; 0 when there is none. */
+    val detailVersion: Int = if (detail.isEmpty()) 0 else FoodNutrients.VERSION,
 )
 
 /**
@@ -233,7 +235,7 @@ object FoodLogic {
         for (d in dishes.takeLast(MAX_DISHES)) put(
             put(JSONObject(), d.macros).put("id", d.id).put("name", d.name).put("slots", JSONArray(d.slots.map { it.key }))
                 .put("desc", d.description).put("store", d.store).put("basis", d.basis).put("photos", JSONArray(d.photos))
-                .put("detail", FoodNutrients.write(d.detail)),
+                .put("detail", FoodNutrients.write(d.detail)).put("dv", d.detailVersion),
         )
     }.toString()
 
@@ -245,7 +247,11 @@ object FoodLogic {
             val photos = o.optJSONArray("photos")?.let { p -> (0 until p.length()).map { p.optString(it) } }.orEmpty()
             val id = o.optString("id")
             if (id.isEmpty() || slots.isEmpty()) null
-            else Dish(id, o.optString("name"), slots, macros(o), o.optString("desc"), o.optString("store"), o.optString("basis"), photos, FoodNutrients.read(o.optJSONObject("detail")))
+            else {
+                val detail = FoodNutrients.read(o.optJSONObject("detail"))
+                // A breakdown stored before versions were recorded was worked out under the first list.
+                Dish(id, o.optString("name"), slots, macros(o), o.optString("desc"), o.optString("store"), o.optString("basis"), photos, detail, if (detail.isEmpty()) 0 else o.optInt("dv", 1))
+            }
         }
     } catch (_: Exception) {
         emptyList()
@@ -307,8 +313,10 @@ object FoodLogic {
         val seed = SEED.firstOrNull { it.id == stored.id } ?: return stored
         return when {
             SEED_BEFORE[stored.id].orEmpty().any { it == stored.macros } ->
-                stored.copy(macros = seed.macros, description = seed.description, basis = seed.basis, detail = seed.detail)
-            stored.detail.isEmpty() -> stored.copy(detail = seed.detail)
+                stored.copy(macros = seed.macros, description = seed.description, basis = seed.basis, detail = seed.detail, detailVersion = FoodNutrients.VERSION)
+            // Same recipe as the current one, but its breakdown is missing or predates the current list.
+            stored.detail.isEmpty() || (stored.macros == seed.macros && stored.detailVersion < FoodNutrients.VERSION) ->
+                stored.copy(detail = seed.detail, detailVersion = FoodNutrients.VERSION)
             else -> stored
         }
     }
@@ -321,7 +329,7 @@ object FoodLogic {
             detail = mapOf(
                 "histidine_g" to 0.42, "isoleucine_g" to 0.71, "leucine_g" to 1.06, "lysine_g" to 0.88,
                 "methionine_cysteine_g" to 0.58, "phenylalanine_tyrosine_g" to 1.24, "threonine_g" to 0.65, "tryptophan_g" to 0.21,
-                "valine_g" to 0.81, "saturated_g" to 1.98, "monounsaturated_g" to 2.78, "polyunsaturated_g" to 9.38,
+                "valine_g" to 0.81, "glycine_g" to 1.25, "arginine_g" to 1.3, "saturated_g" to 1.98, "monounsaturated_g" to 2.78, "polyunsaturated_g" to 9.38,
                 "omega3_g" to 3.22, "omega6_g" to 6.08, "sugars_g" to 15.96, "vitamin_a_ug" to 133.65,
                 "thiamin_mg" to 0.58, "riboflavin_mg" to 0.39, "niacin_mg" to 2.54, "vitamin_b6_mg" to 0.68,
                 "folate_ug" to 147.7, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 73.22, "vitamin_d_ug" to 0.6,
@@ -337,7 +345,7 @@ object FoodLogic {
             detail = mapOf(
                 "histidine_g" to 0.42, "isoleucine_g" to 0.76, "leucine_g" to 1.28, "lysine_g" to 0.84,
                 "methionine_cysteine_g" to 0.67, "phenylalanine_tyrosine_g" to 1.4, "threonine_g" to 0.66, "tryptophan_g" to 0.24,
-                "valine_g" to 0.94, "saturated_g" to 1.88, "monounsaturated_g" to 3.28, "polyunsaturated_g" to 9.58,
+                "valine_g" to 0.94, "glycine_g" to 0.9, "arginine_g" to 1.38, "saturated_g" to 1.88, "monounsaturated_g" to 3.28, "polyunsaturated_g" to 9.58,
                 "omega3_g" to 3.29, "omega6_g" to 6.18, "sugars_g" to 16.56, "vitamin_a_ug" to 98.65,
                 "thiamin_mg" to 0.74, "riboflavin_mg" to 0.36, "niacin_mg" to 2.68, "vitamin_b6_mg" to 0.45,
                 "folate_ug" to 128.7, "vitamin_b12_ug" to 0.2, "vitamin_c_mg" to 72.12, "vitamin_d_ug" to 0.6,
@@ -357,7 +365,7 @@ object FoodLogic {
             detail = mapOf(
                 "histidine_g" to 0.37, "isoleucine_g" to 0.57, "leucine_g" to 1.0, "lysine_g" to 0.88,
                 "methionine_cysteine_g" to 0.33, "phenylalanine_tyrosine_g" to 0.97, "threonine_g" to 0.55, "tryptophan_g" to 0.16,
-                "valine_g" to 0.73, "saturated_g" to 0.44, "monounsaturated_g" to 0.41, "polyunsaturated_g" to 1.39,
+                "valine_g" to 0.73, "glycine_g" to 0.48, "arginine_g" to 0.84, "saturated_g" to 0.44, "monounsaturated_g" to 0.41, "polyunsaturated_g" to 1.39,
                 "omega3_g" to 0.4, "omega6_g" to 0.99, "sugars_g" to 4.6, "vitamin_a_ug" to 190.0,
                 "thiamin_mg" to 0.34, "riboflavin_mg" to 0.29, "niacin_mg" to 1.97, "vitamin_b6_mg" to 0.57,
                 "folate_ug" to 263.0, "vitamin_b12_ug" to 0.0, "vitamin_c_mg" to 169.0, "vitamin_d_ug" to 0.0,
@@ -377,7 +385,7 @@ object FoodLogic {
             detail = mapOf(
                 "histidine_g" to 0.09, "isoleucine_g" to 0.16, "leucine_g" to 0.26, "lysine_g" to 0.22,
                 "methionine_cysteine_g" to 0.11, "phenylalanine_tyrosine_g" to 0.28, "threonine_g" to 0.16, "tryptophan_g" to 0.05,
-                "valine_g" to 0.21, "saturated_g" to 0.8, "monounsaturated_g" to 3.4, "polyunsaturated_g" to 0.8,
+                "valine_g" to 0.21, "glycine_g" to 0.17, "arginine_g" to 0.27, "saturated_g" to 0.8, "monounsaturated_g" to 3.4, "polyunsaturated_g" to 0.8,
                 "omega3_g" to 0.1, "omega6_g" to 0.7, "sugars_g" to 14.3, "vitamin_a_ug" to 709.0,
                 "thiamin_mg" to 0.11, "riboflavin_mg" to 0.15, "niacin_mg" to 1.5, "vitamin_b6_mg" to 0.33,
                 "folate_ug" to 122.0, "vitamin_b12_ug" to 0.0, "vitamin_c_mg" to 89.0, "vitamin_d_ug" to 0.0,

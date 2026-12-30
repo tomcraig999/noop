@@ -101,7 +101,7 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
         breakdown = { group ->
             NutrientPanel(
                 group = group, total = foodDay.total, detail = detail, weightKg = weight, store = store, stack = stack, known = known,
-                missingDishes = dishes.filter { d -> d.detail.isEmpty() && foodDay.entries.any { it.dishId == d.id } },
+                missingDishes = dishes.filter { d -> d.detailVersion < FoodNutrients.VERSION && foodDay.entries.any { it.dishId == d.id } },
                 onChanged = { version++ },
             )
         },
@@ -317,17 +317,22 @@ private fun NutrientPanel(
         Text(FoodNutrients.referenceSource(group), style = NoopType.caption, color = Palette.textTertiary)
         Text("These finer figures are estimates from typical food composition and are rougher than the calories and grams above.", style = NoopType.caption, color = Palette.textTertiary)
 
-        if (detail.foodsWithout.isNotEmpty()) {
-            Text("Not counted yet: ${detail.foodsWithout.joinToString(", ")}. ${if (detail.foodsWithout.size == 1) "It has" else "They have"} no breakdown.", style = NoopType.caption, color = Palette.textSecondary)
+        if (detail.foodsWithout.isNotEmpty() || detail.foodsOutdated.isNotEmpty()) {
+            if (detail.foodsWithout.isNotEmpty()) {
+                Text("Not counted yet: ${detail.foodsWithout.joinToString(", ")}. ${if (detail.foodsWithout.size == 1) "It has" else "They have"} no breakdown.", style = NoopType.caption, color = Palette.textSecondary)
+            }
+            if (detail.foodsOutdated.isNotEmpty()) {
+                Text("Worked out before glycine and arginine were added, so those two are missing for: ${detail.foodsOutdated.joinToString(", ")}.", style = NoopType.caption, color = Palette.textSecondary)
+            }
             if (missingDishes.isNotEmpty()) {
-                NoopButton(text = if (busy) "Working it out…" else "Work out the missing breakdowns", kind = NoopButtonKind.Secondary, fullWidth = true, enabled = !busy) {
+                NoopButton(text = if (busy) "Working it out…" else "Work out what is missing", kind = NoopButtonKind.Secondary, fullWidth = true, enabled = !busy) {
                     busy = true; message = null
                     scope.launch {
                         var failed: String? = null
                         for (dish in missingDishes) {
                             FoodEstimator.estimate(context, dish.name, dish.description.ifBlank { "One portion with ${FoodLogic.line(dish.macros)}." }, dish.store, dish.photos)
                                 // The dish keeps its own calories and grams; only the finer figures are taken, and only those that fit them.
-                                .onSuccess { e -> store.save(dish.copy(detail = FoodNutrients.sane(e.detail, dish.macros, FoodNutrients.FOOD_MAX_TIMES))) }
+                                .onSuccess { e -> store.save(dish.copy(detail = FoodNutrients.sane(e.detail, dish.macros, FoodNutrients.FOOD_MAX_TIMES), detailVersion = FoodNutrients.VERSION)) }
                                 .onFailure { failed = it.message }
                         }
                         busy = false
@@ -361,7 +366,7 @@ private fun NutrientPanel(
                 }
             }
         }
-        if (detail.foodsWithout.isNotEmpty() || (stack.isNotEmpty() && stack.any { FoodNutrients.contentFor(it, known) == null })) {
+        if (detail.foodsWithout.isNotEmpty() || detail.foodsOutdated.isNotEmpty() || (stack.isNotEmpty() && stack.any { FoodNutrients.contentFor(it, known) == null })) {
             Text(
                 (ai?.let { "Working these out sends the dish's name, description and photos, or your supplements' names and doses, to ${it.displayName}, the service your AI Coach uses. " }
                     ?: "Working these out needs the AI Coach to have a key saved. ") + "Only when you tap the button.",
@@ -656,6 +661,8 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                         basis.ifBlank { "Figures typed in by hand." }, photos,
                         // Figures typed over an estimate keep its finer breakdown only where it still fits them.
                         FoodNutrients.sane(detail, macros, FoodNutrients.FOOD_MAX_TIMES),
+                        // A fresh estimate is under the current list; an untouched older breakdown keeps its own mark.
+                        if (detail.isEmpty()) 0 else if (detail == original?.detail) original.detailVersion else FoodNutrients.VERSION,
                     )
                 }
             }

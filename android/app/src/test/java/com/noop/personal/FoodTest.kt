@@ -269,7 +269,10 @@ class FoodTest {
     }
 
     @Test fun theBreakdownListCoversAminoAcidsFatsVitaminsAndMineralsWithPublishedReferences() {
-        assertEquals(9, FoodNutrients.of(NutrientGroup.PROTEIN).size)
+        assertEquals(11, FoodNutrients.of(NutrientGroup.PROTEIN).size)
+        // Glycine and arginine are not essential: shown as totals with nothing to set them against.
+        assertEquals(listOf("Glycine", "Arginine"), FoodNutrients.of(NutrientGroup.PROTEIN).takeLast(2).map { it.label })
+        assertNull(FoodNutrients.reference(FoodNutrients.ALL.first { it.key == "glycine_g" }, 66.0))
         assertEquals(listOf("Saturated", "Monounsaturated", "Polyunsaturated", "Omega-3", "Omega-6"), FoodNutrients.of(NutrientGroup.FAT).map { it.label })
         assertEquals(11, FoodNutrients.of(NutrientGroup.VITAMINS).size)
         assertEquals(8, FoodNutrients.of(NutrientGroup.MINERALS).size)
@@ -418,5 +421,33 @@ class FoodTest {
         val long = FoodNutrients.parseLabel("""{"name": "${"N".repeat(90)}", "dose": "${"d".repeat(70)}", "detail": {}}""")!!
         assertEquals(FoodNutrients.MAX_NAME to FoodNutrients.MAX_DOSE, long.name.length to long.dose.length)
         for (n in FoodNutrients.ALL) assertTrue(n.key, (FoodNutrients.LABEL_INSTRUCTION + FoodNutrients.KEY_LIST).contains(n.key))
+    }
+
+    @Test fun aBreakdownFromBeforeTheListGrewIsFlaggedAndNeverReadAsNone() {
+        // A dish estimated when the list had no glycine or arginine, as stored by an earlier build (no version recorded).
+        val stored = """[{"kcal":430,"p":8,"c":50,"f":22,"fi":9,"id":"p","name":"Microwave popcorn","slots":["snack"],"detail":{"leucine_g":0.6,"saturated_g":9}}]"""
+        val popcorn = FoodLogic.decodeDishes(stored).single()
+        assertEquals(1, popcorn.detailVersion)
+        val day = FoodNutrients.day(listOf(FoodLogic.entry(popcorn, FoodSlot.SNACK, 1.0, at("2026-12-30", 15)), FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 8))), FoodLogic.SEED + popcorn, emptyList())
+        // It is still counted for what it has, and named as short of the newer figures.
+        assertEquals(listOf("Microwave popcorn"), day.foodsOutdated)
+        assertTrue(day.foodsWithout.isEmpty())
+        assertEquals(0.6 + porridge.detail.getValue("leucine_g"), day.totals.getValue("leucine_g"), 1e-9)
+        // The starting dishes carry both new figures and are current.
+        for (d in FoodLogic.SEED) {
+            assertEquals(FoodNutrients.VERSION, d.detailVersion)
+            assertTrue(d.name, d.detail.getValue("glycine_g") > 0 && d.detail.getValue("arginine_g") > 0)
+        }
+        // A starting dish stored under the earlier list, recipe unchanged, picks them up.
+        val older = porridge.copy(detail = porridge.detail - "glycine_g" - "arginine_g", detailVersion = 1)
+        assertEquals(porridge, FoodLogic.refreshed(older))
+        // The version survives storage, and a dish with no breakdown has none.
+        assertEquals(1, FoodLogic.decodeDishes(FoodLogic.encodeDishes(listOf(popcorn))).single().detailVersion)
+        assertEquals(0, yoghurt.detailVersion)
+        // Supplement contents worked out under the earlier list are not used until worked out again.
+        val glycine = Supplement("g", "Glycine", "3 g", DaySlot.EVENING)
+        assertNull(FoodNutrients.contentFor(glycine, mapOf("g" to SupplementContent("Glycine", "3 g", emptyMap(), "None of these.", version = 1))))
+        assertNotNull(FoodNutrients.contentFor(glycine, mapOf("g" to SupplementContent("Glycine", "3 g", mapOf("glycine_g" to 3.0), "3 g of glycine."))))
+        assertEquals(1, FoodNutrients.decodeSupplements("""{"g":{"name":"Glycine","dose":"3 g","basis":"","detail":{}}}""").getValue("g").version)
     }
 }
