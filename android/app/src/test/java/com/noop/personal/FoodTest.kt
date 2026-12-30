@@ -43,21 +43,20 @@ class FoodTest {
 
     @Test fun aDayAddsUpOnlyItsOwnEntriesAndAPortionScalesTheFigures() {
         val entries = listOf(
-            FoodLogic.entry(porridge, FoodSlot.BREAKFAST, Portion.NORMAL, at("2026-12-30", 8)),
-            FoodLogic.entry(soup, FoodSlot.LUNCH, Portion.LARGE, at("2026-12-30", 13)),
-            FoodLogic.entry(soup, FoodSlot.LUNCH, Portion.NORMAL, at("2026-12-29", 13)),
+            FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 8)),
+            FoodLogic.entry(soup, FoodSlot.LUNCH, 1.5, at("2026-12-30", 13)),
+            FoodLogic.entry(soup, FoodSlot.LUNCH, 1.0, at("2026-12-29", 13)),
         )
         val day = FoodLogic.day(entries, "2026-12-30", utc)
         assertEquals(2, day.entries.size)
         assertEquals(397.0 + 196.0 * 1.5, day.total.kcal, 1e-9)
         assertEquals(15.4 + 14.1 * 1.5, day.total.protein, 1e-9)
-        assertEquals(0.75, Portion.SMALL.factor, 0.0)
         assertTrue(FoodLogic.day(entries, "2026-12-28", utc).entries.isEmpty())
         assertNull(FoodLogic.day(emptyList(), "2026-12-30", utc).split)
     }
 
     @Test fun aLoggedEntryKeepsItsFiguresWhenTheDishIsChangedLater() {
-        val entry = FoodLogic.entry(porridge, FoodSlot.BREAKFAST, Portion.NORMAL, at("2026-12-30", 8))
+        val entry = FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 8))
         val back = FoodLogic.decodeEntries(FoodLogic.encodeEntries(listOf(entry)))
         assertEquals(listOf(entry), back)
         // The entry carries its own macros and name; it does not look the dish up again.
@@ -168,9 +167,9 @@ class FoodTest {
 
     @Test fun theExportGivesEachDaysTotalsSplitAndItems() {
         val entries = listOf(
-            FoodLogic.entry(porridge, FoodSlot.BREAKFAST, Portion.NORMAL, at("2026-12-30", 8, 10)),
-            FoodLogic.entry(soup, FoodSlot.LUNCH, Portion.NORMAL, at("2026-12-30", 13)),
-            FoodLogic.entry(soup, FoodSlot.LUNCH, Portion.NORMAL, at("2026-11-01", 13)),
+            FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 8, 10)),
+            FoodLogic.entry(soup, FoodSlot.LUNCH, 1.0, at("2026-12-30", 13)),
+            FoodLogic.entry(soup, FoodSlot.LUNCH, 1.0, at("2026-11-01", 13)),
         )
         val input = ExportInput(
             generatedAt = LocalDateTime.of(2026, 12, 30, 18, 0), periodDays = 30, age = 48, sex = "male", days = emptyList(), workouts = emptyList(),
@@ -195,7 +194,7 @@ class FoodTest {
         val day = LocalDate.parse("2026-12-30")
         assertEquals(at("2026-12-30", 8), FoodLogic.atMinute(day, 8 * 60, utc))
         // The reported fault: porridge logged at 11:49 that was eaten at about 08:00.
-        val logged = FoodLogic.entry(porridge, FoodSlot.BREAKFAST, Portion.NORMAL, at("2026-12-30", 11, 49))
+        val logged = FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 11, 49))
         val moved = FoodLogic.retime(logged, 8 * 60, utc)
         assertEquals(at("2026-12-30", 8), moved.at)
         assertEquals(8 * 60, FoodLogic.minuteOf(moved.at, utc))
@@ -206,5 +205,30 @@ class FoodTest {
         assertEquals(11 * 60 + 49, FoodLogic.notAfterNow(15 * 60, 11 * 60 + 49))
         assertEquals(8 * 60, FoodLogic.notAfterNow(8 * 60, 11 * 60 + 49))
         assertEquals(FoodSlot.BREAKFAST, FoodLogic.slotAt(8 * 60))
+    }
+
+    @Test fun aNewProductCanBeLoggedStraightAwayInAnyNumberOfPortions() {
+        // The reported case: a bag of microwave popcorn, estimated per bag, of which half was eaten as a snack.
+        val popcorn = Dish("p", "Microwave popcorn", setOf(FoodSlot.SNACK), Macros(430.0, 8.0, 50.0, 22.0, 9.0))
+        val entry = FoodLogic.entry(popcorn, FoodLogic.slotFor(popcorn, 15 * 60), 0.5, at("2026-12-30", 15))
+        assertEquals(FoodSlot.SNACK, entry.slot)
+        assertEquals(215.0, entry.macros.kcal, 1e-9)
+        assertEquals(4.0, entry.macros.protein, 1e-9)
+        // It joins the day's total with breakfast and lunch.
+        val day = FoodLogic.day(listOf(FoodLogic.entry(porridge, FoodSlot.BREAKFAST, 1.0, at("2026-12-30", 8)), FoodLogic.entry(soup, FoodSlot.LUNCH, 1.0, at("2026-12-30", 13)), entry), "2026-12-30", utc)
+        assertEquals(397.0 + 196.0 + 215.0, day.total.kcal, 1e-9)
+        // Quarter steps between a quarter and six portions.
+        assertEquals(0.75, FoodLogic.stepAmount(1.0, up = false), 0.0)
+        assertEquals(FoodLogic.MIN_AMOUNT, FoodLogic.stepAmount(0.25, up = false), 0.0)
+        assertEquals(FoodLogic.MAX_AMOUNT, FoodLogic.stepAmount(6.0, up = true), 0.0)
+        assertEquals(listOf("1", "1.5", "0.25", "2"), listOf(1.0, 1.5, 0.25, 2.0).map { FoodLogic.amountText(it) })
+        assertEquals(listOf("1 portion", "half a portion", "a quarter of a portion", "1.5 portions"), listOf(1.0, 0.5, 0.25, 1.5).map { FoodLogic.amountPhrase(it) })
+        // A dish offered at two meals goes to the one that fits the time, else to the first it is offered at.
+        val both = popcorn.copy(slots = setOf(FoodSlot.LUNCH, FoodSlot.DINNER))
+        assertEquals(FoodSlot.DINNER, FoodLogic.slotFor(both, 16 * 60))
+        assertEquals(FoodSlot.LUNCH, FoodLogic.slotFor(both, 8 * 60))
+        // Entries saved by the earlier builds, with a named size, read back as the amount it stood for.
+        val old = """[{"kcal":294,"p":21.1,"c":48.7,"f":4.3,"fi":15.9,"at":1,"dish":"d","name":"Soup","slot":"lunch","portion":"large"}]"""
+        assertEquals(1.5, FoodLogic.decodeEntries(old).single().amount, 0.0)
     }
 }

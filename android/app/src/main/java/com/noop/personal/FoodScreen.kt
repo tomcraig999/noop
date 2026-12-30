@@ -66,6 +66,11 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
     val weight = remember { foodWeightKg(context) }
     var editing by remember { mutableStateOf<Dish?>(null) }
     var adding by remember { mutableStateOf(false) }
+    val log: (Dish, FoodSlot, Double, Int) -> Unit = { dish, slot, amount, minute ->
+        store.add(FoodLogic.entry(dish, slot, amount, FoodLogic.atMinute(LocalDate.now(), minute, zone)))
+        slot.meal?.let { onMealLogged(it, minute) }
+        version++
+    }
 
     FoodTodayCard(
         FoodLogic.day(entries, LocalDate.now().toString(), zone), dishes, weight,
@@ -79,11 +84,7 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
     )
     FoodLogCard(
         dishes = dishes,
-        onLog = { dish, slot, portion, minute ->
-            store.add(FoodLogic.entry(dish, slot, portion, FoodLogic.atMinute(LocalDate.now(), minute, zone)))
-            slot.meal?.let { onMealLogged(it, minute) }
-            version++
-        },
+        onLog = { dish, slot, amount, minute -> log(dish, slot, amount, minute) },
         onEdit = { editing = it; adding = false },
         onAdd = { adding = true; editing = null },
     )
@@ -91,6 +92,7 @@ fun FoodCards(onMealLogged: (Meal, Int) -> Unit) {
         DishEditor(
             store = store,
             original = editing,
+            onLog = log,
             onDone = { adding = false; editing = null; version++ },
         )
     }
@@ -138,7 +140,7 @@ private fun FoodTodayCard(day: FoodDay, dishes: List<Dish>, weightKg: Double?, o
                         Column(Modifier.weight(1f)) {
                             Text(e.name, style = NoopType.body, color = Palette.textPrimary)
                             Text(
-                                clockText(LocalContext.current, e.at) + " · " + e.slot.label + (if (e.portion != Portion.NORMAL) " · ${e.portion.label.lowercase()} portion" else "") +
+                                clockText(LocalContext.current, e.at) + " · " + e.slot.label + (if (e.amount != 1.0) " · ${FoodLogic.amountPhrase(e.amount)}" else "") +
                                     " · ${FoodLogic.whole(e.macros.kcal)} kcal",
                                 style = NoopType.caption, color = Palette.textSecondary,
                             )
@@ -173,13 +175,13 @@ private fun MacroCell(label: String, grams: Double, percent: Int?, modifier: Mod
 }
 
 @Composable
-private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Portion, Int) -> Unit, onEdit: (Dish) -> Unit, onAdd: () -> Unit) {
+private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Double, Int) -> Unit, onEdit: (Dish) -> Unit, onAdd: () -> Unit) {
     val context = LocalContext.current
     val use24Hour = remember { com.noop.ui.ClockPrefs.uses24Hour(context) }
     // Null means now; a chosen time stays until something is logged with it.
     var minute by remember { mutableStateOf<Int?>(null) }
     var slot by remember { mutableStateOf(FoodLogic.slotAt(LocalTime.now().toSecondOfDay() / 60)) }
-    var portion by remember { mutableStateOf(Portion.NORMAL) }
+    var amount by remember { mutableStateOf(1.0) }
     var message by remember { mutableStateOf<String?>(null) }
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -187,9 +189,7 @@ private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Portion, Int
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 for (s in FoodSlot.entries) PersonalChip(s.label, selected = s == slot, modifier = Modifier.weight(1f)) { slot = s; message = null }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                for (p in Portion.entries) PersonalChip("${p.label} portion", selected = p == portion, modifier = Modifier.weight(1f)) { portion = p }
-            }
+            PortionsRow(amount) { amount = it }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
                 Text("Eaten at", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
                 Text(
@@ -221,13 +221,13 @@ private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Portion, Int
                     Column(Modifier.weight(1f)) {
                         NoopButton(text = dish.name, kind = NoopButtonKind.Secondary, fullWidth = true) {
                             val at = minute ?: (LocalTime.now().toSecondOfDay() / 60)
-                            onLog(dish, slot, portion, at)
-                            message = "Logged ${dish.name} at ${MyDayLogic.formatMinute(at, use24Hour)}, ${FoodLogic.whole((dish.macros * portion.factor).kcal)} kcal." +
+                            onLog(dish, slot, amount, at)
+                            message = "Logged ${dish.name} at ${MyDayLogic.formatMinute(at, use24Hour)}, ${FoodLogic.whole((dish.macros * amount).kcal)} kcal." +
                                 (slot.meal?.let { " ${it.label} time saved too." } ?: "")
-                            portion = Portion.NORMAL
+                            amount = 1.0
                             minute = null
                         }
-                        Text(FoodLogic.line(dish.macros * portion.factor), style = NoopType.caption, color = Palette.textSecondary)
+                        Text(FoodLogic.line(dish.macros * amount), style = NoopType.caption, color = Palette.textSecondary)
                     }
                     Text(
                         "Edit", style = NoopType.caption, color = Palette.accent,
@@ -238,6 +238,20 @@ private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Portion, Int
             message?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
             NoopButton(text = "Add a dish or product", fullWidth = true, onClick = onAdd)
         }
+    }
+}
+
+/** How many of the dish's portions were eaten, in quarter steps. */
+@Composable
+private fun PortionsRow(amount: Double, onChange: (Double) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Portions", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+        com.noop.ui.StepperField(
+            value = FoodLogic.amountText(amount),
+            accessibility = "Portions eaten",
+            onMinus = { onChange(FoodLogic.stepAmount(amount, up = false)) },
+            onPlus = { onChange(FoodLogic.stepAmount(amount, up = true)) },
+        )
     }
 }
 
@@ -252,7 +266,7 @@ internal fun pickTime(context: Context, minute: Int, onPicked: (Int) -> Unit) {
 
 /** Adds or changes a dish: typed figures, or an estimate from a description and photos. */
 @Composable
-private fun DishEditor(store: FoodStore, original: Dish?, onDone: () -> Unit) {
+private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot, Double, Int) -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val key = original?.id ?: "new"
@@ -270,6 +284,10 @@ private fun DishEditor(store: FoodStore, original: Dish?, onDone: () -> Unit) {
     var fibre by remember(key) { mutableStateOf(text(original?.macros?.fibre)) }
     var busy by remember { mutableStateOf(false) }
     var message by remember(key) { mutableStateOf<String?>(null) }
+    // For "Save and log it": how much was eaten and when. Null time means now.
+    var amount by remember(key) { mutableStateOf(1.0) }
+    var minute by remember(key) { mutableStateOf<Int?>(null) }
+    val use24Hour = remember { com.noop.ui.ClockPrefs.uses24Hour(context) }
 
     fun number(t: String): Double? = t.trim().replace(',', '.').toDoubleOrNull()
     fun addPhoto(path: String?) {
@@ -361,24 +379,47 @@ private fun DishEditor(store: FoodStore, original: Dish?, onDone: () -> Unit) {
             if (basis.isNotBlank()) Text(basis, style = NoopType.caption, color = Palette.textSecondary)
             message?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
 
+            /** The dish as the fields stand, or null with the reason shown. */
+            fun dishOrNull(): Dish? {
+                val k = number(kcal); val p = number(protein); val c = number(carbs); val f = number(fat)
+                val macros = if (k != null && p != null && c != null && f != null) Macros(k, p, c, f, number(fibre) ?: 0.0) else null
+                return when {
+                    name.isBlank() -> { message = "Give it a name."; null }
+                    slots.isEmpty() -> { message = "Choose when to offer it."; null }
+                    macros == null || !macros.plausible -> { message = "Fill in kcal, protein, carbs and fat for one portion, or tap Estimate."; null }
+                    else -> Dish(
+                        original?.id ?: UUID.randomUUID().toString(), name.trim(), slots, macros, description.trim(), shop.trim(),
+                        basis.ifBlank { "Figures typed in by hand." }, photos,
+                    )
+                }
+            }
+
+            Text("Eating it now? Say how much, and it goes into today's total.", style = NoopType.caption, color = Palette.textSecondary)
+            PortionsRow(amount) { amount = it }
+            number(kcal)?.let { k ->
+                if (amount != 1.0) Text("${FoodLogic.amountPhrase(amount).replaceFirstChar { it.uppercase() }} is about ${FoodLogic.whole(k * amount)} kcal.", style = NoopType.caption, color = Palette.textSecondary)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                Text("Eaten at", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                Text(
+                    minute?.let { MyDayLogic.formatMinute(it, use24Hour) } ?: "Now",
+                    style = NoopType.body, color = Palette.accent,
+                    modifier = Modifier.clickable(onClickLabel = "Choose the time you ate") {
+                        pickTime(context, minute ?: (LocalTime.now().toSecondOfDay() / 60)) { minute = FoodLogic.notAfterNow(it, LocalTime.now().toSecondOfDay() / 60) }
+                    }.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            }
+            NoopButton(text = "Save and log it", fullWidth = true) {
+                dishOrNull()?.let { dish ->
+                    store.save(dish)
+                    val at = minute ?: (LocalTime.now().toSecondOfDay() / 60)
+                    onLog(dish, FoodLogic.slotFor(dish, at), amount, at)
+                    onDone()
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NoopButton(text = "Save", modifier = Modifier.weight(1f)) {
-                    val k = number(kcal); val p = number(protein); val c = number(carbs); val f = number(fat)
-                    val macros = if (k != null && p != null && c != null && f != null) Macros(k, p, c, f, number(fibre) ?: 0.0) else null
-                    when {
-                        name.isBlank() -> message = "Give it a name."
-                        slots.isEmpty() -> message = "Choose when to offer it."
-                        macros == null || !macros.plausible -> message = "Fill in kcal, protein, carbs and fat for one portion, or tap Estimate."
-                        else -> {
-                            store.save(
-                                Dish(
-                                    original?.id ?: UUID.randomUUID().toString(), name.trim(), slots, macros, description.trim(), shop.trim(),
-                                    basis.ifBlank { "Figures typed in by hand." }, photos,
-                                ),
-                            )
-                            onDone()
-                        }
-                    }
+                NoopButton(text = "Save only", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f)) {
+                    dishOrNull()?.let { store.save(it); onDone() }
                 }
                 NoopButton(text = "Cancel", kind = NoopButtonKind.Secondary, modifier = Modifier.weight(1f), onClick = onDone)
             }
@@ -407,7 +448,7 @@ fun FoodQuickPick(slot: FoodSlot, onLogged: (String) -> Unit) {
         Text(if (slot == FoodSlot.SNACK) "Which snack?" else "What was it?", style = NoopType.caption, color = Palette.textSecondary)
         for (dish in dishes) {
             NoopButton(text = dish.name, kind = NoopButtonKind.Secondary, fullWidth = true) {
-                store.add(FoodLogic.entry(dish, slot, Portion.NORMAL, System.currentTimeMillis() / 1000))
+                store.add(FoodLogic.entry(dish, slot, 1.0, System.currentTimeMillis() / 1000))
                 onLogged("Logged ${dish.name}, ${FoodLogic.whole(dish.macros.kcal)} kcal. Totals, and changing the time, are on the Meals screen.")
             }
         }

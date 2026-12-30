@@ -349,7 +349,7 @@ object AiExportBuilder {
             for (e in d.entries) {
                 items.put(
                     JSONObject().put("time", java.time.Instant.ofEpochSecond(e.at).atZone(zone).toLocalTime().withSecond(0).withNano(0).toString())
-                        .put("what", e.name).put("eaten_as", e.slot.key).put("portion", e.portion.key).put("kcal", Math.round(e.macros.kcal)),
+                        .put("what", e.name).put("eaten_as", e.slot.key).put("portions", e.amount).put("kcal", Math.round(e.macros.kcal)),
                 )
             }
             out.put(o.put("items", items))

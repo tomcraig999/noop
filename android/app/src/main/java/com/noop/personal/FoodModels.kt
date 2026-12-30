@@ -33,15 +33,6 @@ enum class FoodSlot(val key: String, val label: String) {
     }
 }
 
-/** How big a helping was, against the dish's normal portion. */
-enum class Portion(val key: String, val label: String, val factor: Double) {
-    SMALL("small", "Small", 0.75), NORMAL("normal", "Normal", 1.0), LARGE("large", "Large", 1.5);
-
-    companion object {
-        fun fromKey(key: String?): Portion = entries.firstOrNull { it.key == key } ?: NORMAL
-    }
-}
-
 /**
  * A dish or product the wearer eats often, entered once. [macros] is for one normal portion.
  * [basis] says where the figures came from, so an estimate is never read as a measurement.
@@ -57,8 +48,12 @@ data class Dish(
     val photos: List<String> = emptyList(),
 )
 
-/** One thing eaten: when (epoch seconds), what, how much. The figures are kept as eaten, so editing a dish later does not rewrite history. */
-data class FoodEntry(val at: Long, val dishId: String, val name: String, val slot: FoodSlot, val portion: Portion, val macros: Macros)
+/**
+ * One thing eaten: when (epoch seconds), what, and how many of the dish's portions ([amount]: 1 is one
+ * portion, 0.5 half of one). [macros] is for the amount eaten and is kept as eaten, so editing a dish
+ * later does not rewrite history.
+ */
+data class FoodEntry(val at: Long, val dishId: String, val name: String, val slot: FoodSlot, val amount: Double, val macros: Macros)
 
 /** A day's food added up. */
 data class FoodDay(val total: Macros, val entries: List<FoodEntry>) {
@@ -115,7 +110,30 @@ object FoodLogic {
     /** The dishes offered for a slot: that slot's own first, in the order they were entered. */
     fun dishesFor(dishes: List<Dish>, slot: FoodSlot): List<Dish> = dishes.filter { slot in it.slots }
 
-    fun entry(dish: Dish, slot: FoodSlot, portion: Portion, at: Long) = FoodEntry(at, dish.id, dish.name, slot, portion, dish.macros * portion.factor)
+    const val MIN_AMOUNT = 0.25
+    const val MAX_AMOUNT = 6.0
+    const val AMOUNT_STEP = 0.25
+
+    fun entry(dish: Dish, slot: FoodSlot, amount: Double, at: Long): FoodEntry {
+        val a = amount.coerceIn(MIN_AMOUNT, MAX_AMOUNT)
+        return FoodEntry(at, dish.id, dish.name, slot, a, dish.macros * a)
+    }
+
+    fun stepAmount(amount: Double, up: Boolean): Double = (amount + if (up) AMOUNT_STEP else -AMOUNT_STEP).coerceIn(MIN_AMOUNT, MAX_AMOUNT)
+
+    /** "1", "1.5", "0.25": the number of portions as it is shown. */
+    fun amountText(amount: Double): String = if (amount % 1.0 == 0.0) amount.toInt().toString() else amount.toString().trimEnd('0')
+
+    /** "1 portion", "half a portion", "1.5 portions". */
+    fun amountPhrase(amount: Double): String = when (amount) {
+        1.0 -> "1 portion"
+        0.5 -> "half a portion"
+        0.25 -> "a quarter of a portion"
+        else -> "${amountText(amount)} portions"
+    }
+
+    /** Where a dish is logged when the wearer has not said: the meal that fits the time if the dish is offered there, else the first place it is offered. */
+    fun slotFor(dish: Dish, minute: Int): FoodSlot = slotAt(minute).takeIf { it in dish.slots } ?: (FoodSlot.entries.firstOrNull { it in dish.slots } ?: FoodSlot.SNACK)
 
     /** The slot a snack or meal eaten at this minute of the day most likely belongs to, for the default choice. */
     fun slotAt(minute: Int): FoodSlot = when {
@@ -169,7 +187,7 @@ object FoodLogic {
 
     fun encodeEntries(entries: List<FoodEntry>): String = JSONArray().apply {
         for (e in entries.sortedBy { it.at }.takeLast(MAX_ENTRIES)) put(
-            put(JSONObject(), e.macros).put("at", e.at).put("dish", e.dishId).put("name", e.name).put("slot", e.slot.key).put("portion", e.portion.key),
+            put(JSONObject(), e.macros).put("at", e.at).put("dish", e.dishId).put("name", e.name).put("slot", e.slot.key).put("amount", e.amount),
         )
     }.toString()
 
@@ -178,7 +196,9 @@ object FoodLogic {
         (0 until a.length()).mapNotNull { i ->
             val o = a.getJSONObject(i)
             val slot = FoodSlot.fromKey(o.optString("slot")) ?: return@mapNotNull null
-            FoodEntry(o.getLong("at"), o.optString("dish"), o.optString("name"), slot, Portion.fromKey(o.optString("portion")), macros(o))
+            // Build 54 and 55 stored a named size; it reads back as the amount it stood for.
+            val amount = if (o.has("amount")) o.getDouble("amount") else when (o.optString("portion")) { "small" -> 0.75; "large" -> 1.5; else -> 1.0 }
+            FoodEntry(o.getLong("at"), o.optString("dish"), o.optString("name"), slot, amount, macros(o))
         }
     } catch (_: Exception) {
         emptyList()
