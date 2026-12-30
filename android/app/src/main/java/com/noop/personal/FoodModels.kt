@@ -293,6 +293,15 @@ object FoodLogic {
         "seed-oat-groat-porridge" to listOf(Macros(398.0, 16.7, 53.9, 14.8, 11.9)),
     )
 
+    /** The starting dishes of the first food build. An install that was seeded before ids were recorded has exactly these. */
+    val FIRST_SEED_IDS: Set<String> = setOf("seed-amaranth-porridge", "seed-oat-groat-porridge", "seed-broccoli-cauliflower-bean-soup")
+
+    /**
+     * The starting dishes still to be added to a stored list: those never offered to it before. [offered]
+     * is every starting dish's id that has been added at some point, so one the wearer deleted stays deleted.
+     */
+    fun newSeeds(offered: Set<String>): List<Dish> = SEED.filter { it.id !in offered }
+
     /** A stored dish brought up to date with its starting recipe, when it is an unedited earlier version of it. Photos and slots are kept. */
     fun refreshed(stored: Dish): Dish {
         val seed = SEED.firstOrNull { it.id == stored.id } ?: return stored
@@ -355,6 +364,26 @@ object FoodLogic {
                 "vitamin_e_mg" to 1.4, "vitamin_k_ug" to 215.0, "calcium_mg" to 241.0, "iron_mg" to 3.9,
                 "magnesium_mg" to 100.0, "zinc_mg" to 1.8, "potassium_mg" to 1136.0, "selenium_ug" to 5.0,
                 "iodine_ug" to 0.0, "salt_g" to 2.25,
+            ),
+        ),
+        // Taken as: 40 g rocket, half a red pepper (60 g), a medium carrot (61 g), a third of a beetroot (27 g),
+        // a celery stick (40 g), 13 g of low-salt soy sauce, a teaspoon each of olive oil (4.5 g) and honey (7 g), a 3 g garlic clove.
+        Dish(
+            "seed-rocket-salad", "Rocket, pepper and carrot salad", setOf(FoodSlot.LUNCH, FoodSlot.DINNER),
+            Macros(kcal = 147.0, protein = 3.8, carbs = 22.7, fat = 5.2, fibre = 5.2),
+            description = "40 g rocket (2 cups), half a red pepper, 1 carrot, a third of a beetroot, 1 celery stick, 1 tbsp rice vinegar, " +
+                "three quarters of a tablespoon of low-salt soy sauce, 1 tsp olive oil, 1 tsp honey, 1 garlic clove.",
+            basis = TABLES,
+            detail = mapOf(
+                "histidine_g" to 0.09, "isoleucine_g" to 0.16, "leucine_g" to 0.26, "lysine_g" to 0.22,
+                "methionine_cysteine_g" to 0.11, "phenylalanine_tyrosine_g" to 0.28, "threonine_g" to 0.16, "tryptophan_g" to 0.05,
+                "valine_g" to 0.21, "saturated_g" to 0.8, "monounsaturated_g" to 3.4, "polyunsaturated_g" to 0.8,
+                "omega3_g" to 0.1, "omega6_g" to 0.7, "sugars_g" to 14.3, "vitamin_a_ug" to 709.0,
+                "thiamin_mg" to 0.11, "riboflavin_mg" to 0.15, "niacin_mg" to 1.5, "vitamin_b6_mg" to 0.33,
+                "folate_ug" to 122.0, "vitamin_b12_ug" to 0.0, "vitamin_c_mg" to 89.0, "vitamin_d_ug" to 0.0,
+                "vitamin_e_mg" to 2.2, "vitamin_k_ug" to 69.0, "calcium_mg" to 110.0, "iron_mg" to 1.7,
+                "magnesium_mg" to 52.0, "zinc_mg" to 0.7, "potassium_mg" to 718.0, "selenium_ug" to 1.1,
+                "iodine_ug" to 2.0, "salt_g" to 1.2,
             ),
         ),
     )

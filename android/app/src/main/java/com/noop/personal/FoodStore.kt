@@ -25,11 +25,13 @@ class FoodStore(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** The starting dishes are added once; deleting one afterwards sticks. */
+    /** Each starting dish is added once, when a build first carries it; deleting one afterwards sticks. */
     fun dishes(): List<Dish> {
-        if (!prefs.getBoolean("seeded", false)) {
-            prefs.edit().putString("dishes", FoodLogic.encodeDishes(FoodLogic.SEED + FoodLogic.decodeDishes(prefs.getString("dishes", null))))
-                .putBoolean("seeded", true).apply()
+        val offered = prefs.getStringSet("seededIds", null) ?: if (prefs.getBoolean("seeded", false)) FoodLogic.FIRST_SEED_IDS else emptySet()
+        val fresh = FoodLogic.newSeeds(offered)
+        if (fresh.isNotEmpty() || !prefs.contains("seededIds")) {
+            prefs.edit().putString("dishes", FoodLogic.encodeDishes(FoodLogic.decodeDishes(prefs.getString("dishes", null)) + fresh))
+                .putStringSet("seededIds", offered + fresh.map { it.id }).putBoolean("seeded", true).apply()
         }
         // A starting dish saved by an earlier build is brought up to its current recipe, unless the wearer edited it.
         return FoodLogic.decodeDishes(prefs.getString("dishes", null)).map { FoodLogic.refreshed(it) }

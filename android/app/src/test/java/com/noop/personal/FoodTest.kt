@@ -17,11 +17,12 @@ class FoodTest {
     private fun at(day: String, hour: Int, minute: Int = 0) = LocalDate.parse(day).atTime(hour, minute).atZone(utc).toEpochSecond()
     private val porridge = FoodLogic.SEED.first { it.id == "seed-amaranth-porridge" }
     private val soup = FoodLogic.SEED.first { it.id == "seed-broccoli-cauliflower-bean-soup" }
+    private val salad = FoodLogic.SEED.first { it.id == "seed-rocket-salad" }
     private val yoghurt = Dish("y", "Soy yoghurt", setOf(FoodSlot.SNACK), Macros(90.0, 9.0, 4.0, 4.0, 1.0))
     private val biscuit = Dish("b", "Oat biscuit", setOf(FoodSlot.SNACK), Macros(120.0, 2.0, 18.0, 5.0, 1.0))
 
     @Test fun theStartingDishesAreWhatTheRecipesAddUpTo() {
-        assertEquals(setOf("Amaranth porridge", "Oat groat porridge", "Broccoli, cauliflower and bean soup"), FoodLogic.SEED.map { it.name }.toSet())
+        assertEquals(setOf("Amaranth porridge", "Oat groat porridge", "Broccoli, cauliflower and bean soup", "Rocket, pepper and carrot salad"), FoodLogic.SEED.map { it.name }.toSet())
         for (d in FoodLogic.SEED) {
             assertTrue(d.name, d.macros.plausible)
             // Energy must agree with the macros it is made of (4, 4 and 9 kcal per gram) to within 12%: a
@@ -69,7 +70,8 @@ class FoodTest {
         assertEquals(listOf(d) + FoodLogic.SEED, FoodLogic.decodeDishes(FoodLogic.encodeDishes(listOf(d) + FoodLogic.SEED)))
         assertTrue(FoodLogic.decodeDishes(null).isEmpty())
         assertEquals(listOf(porridge, FoodLogic.SEED[1]), FoodLogic.dishesFor(FoodLogic.SEED, FoodSlot.BREAKFAST))
-        assertEquals(listOf(soup), FoodLogic.dishesFor(FoodLogic.SEED, FoodSlot.LUNCH))
+        assertEquals(listOf(soup, salad), FoodLogic.dishesFor(FoodLogic.SEED, FoodSlot.LUNCH))
+        assertEquals(listOf(salad), FoodLogic.dishesFor(FoodLogic.SEED, FoodSlot.DINNER))
     }
 
     @Test fun noGoalExistsUntilTheWearerSetsOneAndASnackIsSuggestedOnlyAgainstTheirOwnProteinGoal() {
@@ -374,5 +376,15 @@ class FoodTest {
         assertEquals(edited, FoodLogic.refreshed(edited))
         // A dish of the wearer's own is never touched.
         assertEquals(yoghurt, FoodLogic.refreshed(yoghurt))
+    }
+
+    @Test fun aStartingDishAddedInALaterBuildReachesAnExistingListOnceAndADeletedOneStaysDeleted() {
+        assertEquals(147.0, salad.macros.kcal, 0.0)
+        // A phone that got the first three dishes: only the salad is new to it.
+        assertEquals(listOf(salad), FoodLogic.newSeeds(FoodLogic.FIRST_SEED_IDS))
+        // A fresh install gets all of them; one that has been offered every dish gets none, even if it deleted some.
+        assertEquals(FoodLogic.SEED, FoodLogic.newSeeds(emptySet()))
+        assertTrue(FoodLogic.newSeeds(FoodLogic.SEED.map { it.id }.toSet()).isEmpty())
+        assertTrue(FoodLogic.SEED.map { it.id }.containsAll(FoodLogic.FIRST_SEED_IDS))
     }
 }
