@@ -94,6 +94,7 @@ object PersonalNav {
     const val ROUTE_BLOOD_PRESSURE = "blood_pressure"
     const val ROUTE_MOVEMENT = "movement"
     const val ROUTE_LIVE = "live"
+    const val ROUTE_BODY = "personal_body"
     const val ROUTE_MEALS = "meals"
     const val ROUTE_EXPERIMENTS = "experiments"
     const val ROUTE_WEEK = "personal_week"
@@ -561,14 +562,14 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
         FeelCard()
         QuickLogCard(viewModel)
 
-        // Live heart rate: one slim row, one tap to the Live screen.
+        // Live heart rate: one slim row, one tap to the body, where the heart beats in the figure.
         NoopCard {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .clickable(onClickLabel = "Open live heart rate") { PersonalNav.open(PersonalNav.ROUTE_LIVE) },
+                    .clickable(onClickLabel = "Open the body") { PersonalNav.open(PersonalNav.ROUTE_BODY) },
             ) {
                 BeatingHeart(bpm = bpm, size = 30.dp)
                 Gap(12.dp)

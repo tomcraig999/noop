@@ -102,6 +102,10 @@ internal fun HeartCard(beat: ScaleBody.Beat?) {
                         style = NoopType.subhead, color = if (beat.live) Palette.statusPositive else Palette.textSecondary,
                     )
                     Text("One beat every ${ScaleBody.beatMillis(beat.bpm)} ms.", style = NoopType.caption, color = Palette.textSecondary)
+                    Text(
+                        "Live heart rate and HRV ›", style = NoopType.subhead, color = Palette.accent,
+                        modifier = Modifier.clickable(onClickLabel = "Open the Live Body Console") { PersonalNav.open(PersonalNav.ROUTE_LIVE) }.padding(vertical = 8.dp),
+                    )
                     Text("Red carries blood rich in oxygen: the aorta and the coronary arteries on the heart's surface. Blue carries blood returning for oxygen: the great veins and the artery to the lungs.", style = NoopType.caption, color = Palette.textTertiary)
                 }
             }
