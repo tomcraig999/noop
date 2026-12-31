@@ -443,4 +443,58 @@ class ScaleProtocolTest {
         assertEquals(1000, ScaleBody.beatMillis(60))
         assertEquals(500, ScaleBody.beatMillis(120))
     }
+
+    @Test fun theFigureTurnsThroughItsPicturesAndItsLabelsFollowTheBody() {
+        // Turning wraps either way round the 24 pictures.
+        assertEquals(0, ScaleBody.turnStep(0f))
+        assertEquals(1, ScaleBody.turnStep(1.4f))
+        assertEquals(23, ScaleBody.turnStep(-1f))
+        assertEquals(0, ScaleBody.turnStep(24f))
+        assertEquals(5, ScaleBody.turnStep(-43f))
+        // A point on the figure's left is right of centre from the front, left of centre from behind,
+        // and on the centre line from the side: it moves sideways only, never up or down.
+        val p = ScaleBody.BodyPoint(0.10, 0.0, 1.0)
+        val (fx, fy) = ScaleBody.project(p, 0)
+        val (bx, by) = ScaleBody.project(p, 12)
+        val (sx, sy) = ScaleBody.project(p, 6)
+        assertTrue(fx > 0.5 && bx < 0.5)
+        assertEquals(1.0, fx + bx, 1e-9)
+        assertEquals(0.5, sx, 1e-9)
+        assertEquals(fy, by, 1e-12); assertEquals(fy, sy, 1e-12)
+        assertEquals((1.76 - 1.0) / 1.80, fy, 1e-12)
+        // The heart is in the front of the chest: shown from the front, hidden from behind.
+        assertTrue(ScaleBody.facing(ScaleBody.HEART_POINT, 0))
+        assertFalse(ScaleBody.facing(ScaleBody.HEART_POINT, 12))
+        // A tape round the waist shows its side-to-side width from the front and its depth from the side.
+        assertEquals(ScaleBody.WAIST_BAND.halfWide / ScaleBody.FIGURE_WIDTH_M, ScaleBody.bandHalfWidth(ScaleBody.WAIST_BAND, 0), 1e-9)
+        assertEquals(ScaleBody.WAIST_BAND.halfDeep / ScaleBody.FIGURE_WIDTH_M, ScaleBody.bandHalfWidth(ScaleBody.WAIST_BAND, 6), 1e-9)
+        // Every label has a point on the model, and every point stays inside the picture at every angle.
+        assertEquals(ScaleBody.CALLOUTS.map { it.key }.toSet(), ScaleBody.ANCHORS.keys)
+        for (step in 0 until ScaleBody.TURN_STEPS) for (a in ScaleBody.ANCHORS.values) {
+            val (x, y) = ScaleBody.project(a, step)
+            assertTrue(x in 0.2..0.8 && y in 0.0..1.0)
+        }
+    }
+
+    @Test fun everyPictureOfTheModelShipsWithTheApp() {
+        val folder = listOf("src/main/assets/body3d", "app/src/main/assets/body3d").map { java.io.File(it) }.first { it.isDirectory }
+        for (layer in ScaleBody.BodyLayer.entries) for (step in 0 until ScaleBody.TURN_STEPS) {
+            val f = java.io.File(folder, BodyPictures.turnFile(layer, step))
+            assertTrue("${f.name} is missing", f.length() > 2_000)
+        }
+        for (part in BodyPictures.TORSO_PARTS) assertTrue("torso_$part.webp is missing", java.io.File(folder, "torso_$part.webp").length() > 2_000)
+        assertEquals(ScaleBody.BodyLayer.entries.size * ScaleBody.TURN_STEPS + BodyPictures.TORSO_PARTS.size, folder.listFiles()!!.size)
+    }
+
+    @Test fun theLungsFillAndEmptyOncePerBreath() {
+        val perMinute = 15.0                       // one breath every four seconds
+        assertEquals(0.0, ScaleBody.breath(0L, perMinute), 1e-9)
+        assertEquals(1.0, ScaleBody.breath(2_000_000_000L, perMinute), 1e-6)
+        assertEquals(0.0, ScaleBody.breath(4_000_000_000L, perMinute), 1e-6)
+        assertEquals(0.5, ScaleBody.breath(1_000_000_000L, perMinute), 1e-6)
+        // An impossible rate is held to a believable one, so the picture never flickers or freezes.
+        assertEquals(ScaleBody.breath(1_000_000_000L, 60.0), ScaleBody.breath(1_000_000_000L, 500.0), 1e-12)
+        // The boxes the organs are drawn in are inside the torso picture.
+        for (b in listOf(ScaleBody.TORSO_LUNGS, ScaleBody.TORSO_HEART, ScaleBody.TORSO_GUT)) assertTrue(b.left in 0.0..b.right && b.right <= 1.0 && b.top in 0.0..b.bottom && b.bottom <= 1.0)
+    }
 }

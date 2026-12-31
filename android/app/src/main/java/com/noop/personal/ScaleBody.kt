@@ -285,6 +285,87 @@ object ScaleBody {
      */
     data class Callout(val key: String, val left: Boolean, val row: Int, val x: Double, val y: Double)
 
+    // ── The figure that turns ──
+    //
+    // The body is drawn from pictures rendered once from a model: one for every 15 degrees round it, in
+    // four layers. The camera has no perspective, so a point on the body lands at the same height in
+    // every picture and moves only sideways as the figure turns, which is what lets the labels follow it.
+
+    const val TURN_STEPS = 24
+
+    /** The picture's width and height in metres of the model, and the height its top edge is at. */
+    const val FIGURE_WIDTH_M = 0.85263
+    const val FIGURE_HEIGHT_M = 1.80
+    const val FIGURE_TOP_M = 1.76
+
+    enum class BodyLayer(val file: String, val label: String) {
+        SKIN("skin", "Skin"), MUSCLE("muscle", "Muscle"), SKELETON("bone", "Skeleton"), ORGANS("organ", "Organs"),
+    }
+
+    /** Which of the [TURN_STEPS] pictures shows the figure after turning by [steps] (any size, either way). */
+    fun turnStep(steps: Float): Int = Math.floorMod(Math.round(steps), TURN_STEPS)
+
+    /** A point on the model, in metres: [x] toward the figure's left, [y] toward its back, [z] up from the floor. */
+    data class BodyPoint(val x: Double, val y: Double, val z: Double)
+
+    private fun turnRadians(step: Int) = step * 2 * Math.PI / TURN_STEPS
+
+    /** Where [p] lands in picture [step], as fractions of the picture's width and height. */
+    fun project(p: BodyPoint, step: Int): Pair<Double, Double> {
+        val a = turnRadians(step)
+        return (0.5 + (p.x * Math.cos(a) + p.y * Math.sin(a)) / FIGURE_WIDTH_M) to ((FIGURE_TOP_M - p.z) / FIGURE_HEIGHT_M)
+    }
+
+    /** True when [p] is on the side of the figure that picture [step] shows. */
+    fun facing(p: BodyPoint, step: Int): Boolean {
+        val a = turnRadians(step)
+        return p.x * Math.sin(a) - p.y * Math.cos(a) > 0
+    }
+
+    /** A tape held round the body at one height: its middle, and half its width side to side and front to back. */
+    data class BodyBand(val centre: BodyPoint, val halfWide: Double, val halfDeep: Double)
+
+    /** Half the width the band shows in picture [step], as a fraction of the picture's width. */
+    fun bandHalfWidth(band: BodyBand, step: Int): Double {
+        val a = turnRadians(step)
+        return Math.hypot(band.halfWide * Math.cos(a), band.halfDeep * Math.sin(a)) / FIGURE_WIDTH_M
+    }
+
+    val WAIST_BAND = BodyBand(BodyPoint(0.0, -0.005, 1.06), 0.148, 0.108)
+    val NECK_BAND = BodyBand(BodyPoint(0.0, -0.005, 1.475), 0.060, 0.064)
+    val HEART_POINT = BodyPoint(0.02, -0.05, 1.30)
+
+    /** Where each label's line ends on the model. Labels on the left of the picture point to the figure's right side. */
+    val ANCHORS: Map<String, BodyPoint> = mapOf(
+        "neck" to BodyPoint(-0.03, -0.035, 1.475),
+        "fat" to BodyPoint(-0.07, -0.095, 1.10),
+        "muscle" to BodyPoint(-0.10, -0.075, 1.30),
+        "bone" to BodyPoint(-0.08, -0.02, 0.30),
+        "water" to BodyPoint(0.06, -0.085, 1.20),
+        "waist" to BodyPoint(0.135, -0.005, 1.06),
+        "fatFree" to BodyPoint(0.09, -0.075, 0.62),
+        "weight" to BodyPoint(0.08, -0.03, 0.10),
+    )
+
+    // ── The inside of the torso ──
+
+    /** A box in the torso picture, as fractions of its width and height. */
+    data class Box(val left: Double, val right: Double, val top: Double, val bottom: Double) {
+        val centreX get() = (left + right) / 2
+        val centreY get() = (top + bottom) / 2
+    }
+
+    val TORSO_LUNGS = Box(0.202, 0.7951, 0.1236, 0.4903)
+    val TORSO_HEART = Box(0.4164, 0.6871, 0.2434, 0.3934)
+    val TORSO_GUT = Box(0.2228, 0.7854, 0.5235, 0.9935)
+    const val TORSO_ASPECT = 528f / 864f
+
+    /** How far the lungs are through a breath at [nanos] when breathing [perMinute] times a minute: 0 empty, 1 full. */
+    fun breath(nanos: Long, perMinute: Double): Double {
+        val period = 60e9 / perMinute.coerceIn(4.0, 60.0)
+        return 0.5 - 0.5 * Math.cos(2 * Math.PI * ((nanos % period.toLong()) / period))
+    }
+
     const val CALLOUT_ROWS = 4
 
     val CALLOUTS = listOf(

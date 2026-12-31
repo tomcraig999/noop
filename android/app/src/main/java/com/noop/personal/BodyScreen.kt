@@ -128,6 +128,13 @@ fun BodyScreen(viewModel: AppViewModel) {
                 beat = ScaleBody.beat(liveBpm, strap.bonded, strap.worn, today?.restingHr),
                 anchor = correction.anchor,
             )
+            InsideCard(
+                beat = ScaleBody.beat(liveBpm, strap.bonded, strap.worn, today?.restingHr),
+                breathsPerMinute = today?.respRateBpm,
+                hrvMs = today?.avgHrv,
+                oxygenPct = today?.spo2Pct,
+                waistRatio = tape?.let { ScaleBody.waistToHeight(it, profile) },
+            )
             HeartCard(ScaleBody.beat(liveBpm, strap.bonded, strap.worn, today?.restingHr))
             WeighInCard(profile, offset, conditionOf, onSaved = { direct = scaleStore.weighIns() }, onOpenTest = { scaleTest = true })
             TapeCard(scaleStore, profile) { bodyVersion++ }

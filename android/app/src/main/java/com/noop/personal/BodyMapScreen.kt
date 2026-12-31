@@ -128,13 +128,7 @@ internal fun BodyMapCard(
     anchor: ScaleBody.Anchor,
 ) {
     val values = remember(estimate, weightKg, otherBodyFatPct, tape) { BodyMapValues(estimate, weightKg, otherBodyFatPct, tape) }
-    var back by remember { mutableStateOf(false) }
-    // The figure is a rendered picture made once and shipped with the app; nothing is fetched to show it.
-    val front = ImageBitmap.imageResource(R.drawable.body_front)
-    val behind = ImageBitmap.imageResource(R.drawable.body_back)
-    val heartSheet = ImageBitmap.imageResource(R.drawable.heart_beat)
-    val band = Palette.accent
-    val heart = Palette.zone5
+    var layer by remember { mutableStateOf(ScaleBody.BodyLayer.SKIN) }
     var beatNanos by remember { mutableStateOf(0L) }
     val bpm = beat?.bpm
     LaunchedEffect(bpm != null) {
@@ -145,48 +139,13 @@ internal fun BodyMapCard(
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Your body", style = NoopType.headline, color = Palette.textPrimary)
+            LayerChoice(layer) { layer = it }
             Row(Modifier.fillMaxWidth().height(MAP_HEIGHT.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Labels(values, left = true, Modifier.weight(1f).fillMaxHeight())
-                Canvas(
-                    Modifier.width(MAP_WIDTH.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp))
-                        .clickable(onClickLabel = "Turn the figure round") { back = !back },
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    drawImage(if (back) behind else front, dstSize = IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.High)
-                    // The tape, drawn where it is held: round the waist and round the neck.
-                    if (tape != null) {
-                        drawLine(band, Offset(w * ScaleBody.WAIST_LEFT.toFloat(), h * ScaleBody.WAIST_Y.toFloat()), Offset(w * ScaleBody.WAIST_RIGHT.toFloat(), h * ScaleBody.WAIST_Y.toFloat()), 3.dp.toPx(), StrokeCap.Round)
-                        drawLine(band, Offset(w * ScaleBody.NECK_LEFT.toFloat(), h * ScaleBody.NECK_Y.toFloat()), Offset(w * ScaleBody.NECK_RIGHT.toFloat(), h * ScaleBody.NECK_Y.toFloat()), 2.4.dp.toPx(), StrokeCap.Round)
-                    }
-                    if (beat != null && !back) {
-                        val centre = Offset(w * ScaleBody.HEART_X.toFloat(), h * ScaleBody.HEART_Y.toFloat())
-                        val pulse = ScaleBody.beatScale(ScaleBody.beatPhase(beatNanos, beat.bpm)).toFloat()
-                        val glow = 20.dp.toPx() * pulse
-                        drawCircle(Brush.radialGradient(listOf(heart.copy(alpha = 0.55f + 0.9f * (pulse - 1f)), heart.copy(alpha = 0f)), center = centre, radius = glow), glow, centre)
-                        // The rendered heart, at the same point of its beat as the glow.
-                        val frame = ScaleBody.heartFrame(ScaleBody.beatPhase(beatNanos, beat.bpm))
-                        val hw = 30.dp.toPx()
-                        val hh = hw * ScaleBody.HEART_FRAME_HEIGHT / ScaleBody.HEART_FRAME_WIDTH
-                        drawImage(
-                            heartSheet,
-                            srcOffset = IntOffset(frame % ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_WIDTH, frame / ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_HEIGHT),
-                            srcSize = IntSize(ScaleBody.HEART_FRAME_WIDTH, ScaleBody.HEART_FRAME_HEIGHT),
-                            dstOffset = IntOffset((centre.x - hw / 2).toInt(), (centre.y - hh * 0.55f).toInt()),
-                            dstSize = IntSize(hw.toInt(), hh.toInt()),
-                            filterQuality = FilterQuality.High,
-                        )
-                    }
-                    for (c in ScaleBody.CALLOUTS) {
-                        val at = Offset(w * c.x.toFloat(), h * c.y.toFloat())
-                        val edge = Offset(if (c.left) 0f else w, (c.row + 0.5f) / ScaleBody.CALLOUT_ROWS * h)
-                        drawLine(band.copy(alpha = 0.85f), at, edge, 1.4.dp.toPx(), StrokeCap.Round)
-                        drawCircle(Palette.surfaceBase, 4.dp.toPx(), at)
-                        drawCircle(band, 2.6.dp.toPx(), at)
-                    }
-                }
+                TurnableBody(Modifier.width(MAP_WIDTH.dp).fillMaxHeight(), layer, tape != null, beat, beatNanos)
                 Labels(values, left = false, Modifier.weight(1f).fillMaxHeight())
             }
+            Text(layerNote(layer, values), style = NoopType.subhead, color = Palette.textSecondary)
             if (estimate != null) {
                 Text("BMI %.1f. Resting energy about %.0f kcal a day.".format(estimate.bmi, estimate.restingKcal), style = NoopType.subhead, color = Palette.textSecondary)
             }
@@ -218,7 +177,7 @@ internal fun BodyMapCard(
                 )
             }
             Text(
-                "These are estimates by published formulas, from the scale's resistance and a tape measure. The change over weeks is the part to trust. Tap the figure to turn it round.",
+                "These are estimates by published formulas, from the scale's resistance and a tape measure. The change over weeks is the part to trust. Drag the figure sideways to turn it. It is a model, the same for everyone. Model: Z-Anatomy, CC BY-SA 4.0.",
                 style = NoopType.caption,
                 color = Palette.textTertiary,
             )
@@ -297,4 +256,4 @@ internal fun TapeCard(store: ScaleStore, profile: ScaleBody.Profile, onSaved: ()
 }
 
 private const val MAP_HEIGHT = 380
-private const val MAP_WIDTH = 150
+private const val MAP_WIDTH = 180
