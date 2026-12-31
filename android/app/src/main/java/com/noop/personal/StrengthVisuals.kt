@@ -179,6 +179,11 @@ fun MusclesCard(exercise: Exercise, motion: Motion?) {
             RenderedMuscleMap(exercise)
             Legend(colours.main, "Main", exercise.muscles)
             if (exercise.alsoWorks.isNotEmpty()) Legend(colours.also, "Also", exercise.alsoWorks)
+            ExerciseVideos.MUSCLE_FILMS[exercise.id]?.let { film ->
+                Text("Muscles at work", style = NoopType.headline, color = Palette.textPrimary)
+                MuscleFilmPlayer(exercise, film)
+                Text("An anatomical model doing the movement, not a film of a person. Model: Z-Anatomy, CC BY-SA 4.0.", style = NoopType.caption, color = Palette.textTertiary)
+            }
             val clip = ExerciseVideos.BY_EXERCISE[exercise.id]
             if (motion != null || clip != null) {
                 Text("How it moves", style = NoopType.headline, color = Palette.textPrimary)

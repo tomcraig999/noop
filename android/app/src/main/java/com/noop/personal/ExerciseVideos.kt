@@ -91,6 +91,25 @@ object ExerciseVideos {
         ),
     )
 
+    /**
+     * A second kind of film: the anatomical figure doing the exercise while each working muscle group
+     * lights up and is named in turn. Rendered once in Blender from the Z-Anatomy model (CC BY-SA 4.0)
+     * and shipped with the app. It carries its own captions, so it has no stage list or track.
+     */
+    class MuscleFilm(val resource: Int, val file: String, val aspect: Float = 540f / 720f)
+
+    private val SQUAT_MUSCLES = MuscleFilm(R.raw.muscles_squat, "muscles_squat.mp4")
+
+    val MUSCLE_FILMS: Map<String, MuscleFilm> = mapOf(
+        // The same muscles work whether or not a weight is held, so the weighted squats share the film.
+        "Bodyweight_Squat" to SQUAT_MUSCLES,
+        "Goblet_Squat" to SQUAT_MUSCLES,
+        "Dumbbell_Squat" to SQUAT_MUSCLES,
+        "Bodyweight_Walking_Lunge" to MuscleFilm(R.raw.muscles_lunge, "muscles_lunge.mp4"),
+        "Pushups" to MuscleFilm(R.raw.muscles_pushup, "muscles_pushup.mp4"),
+        "Barbell_Deadlift" to MuscleFilm(R.raw.muscles_deadlift, "muscles_deadlift.mp4"),
+    )
+
     /** The stage list a film is shown with: the drawn movement's when there is one, else the film's own. */
     fun stagesFor(clip: Clip, motion: Motion?): List<MotionStage> = motion?.stages ?: clip.stages
 
@@ -103,6 +122,56 @@ object ExerciseVideos {
     fun setSoundOn(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SOUND, on).apply()
     }
+}
+
+/** The muscles film: a looping, silent film across the card's width. Tap to pause. */
+@Composable
+fun MuscleFilmPlayer(exercise: Exercise, film: ExerciseVideos.MuscleFilm) {
+    val clip = film.resource
+    var paused by remember(clip) { mutableStateOf(false) }
+    val holder = remember(clip) { arrayOfNulls<MediaPlayer>(1) }
+    DisposableEffect(clip) {
+        onDispose { holder[0]?.release(); holder[0] = null }
+    }
+    key(clip) {
+        AndroidView(
+            modifier = Modifier.fillMaxWidth().aspectRatio(film.aspect).clip(RoundedCornerShape(12.dp))
+                .clickable(onClickLabel = if (paused) "Play" else "Pause") {
+                    paused = !paused
+                    holder[0]?.let { runCatching { if (paused) it.pause() else it.start() } }
+                }
+                .semantics { contentDescription = "${exercise.name}: a film of an anatomical figure doing the exercise, with each working muscle group lit and named in turn" },
+            factory = { context ->
+                TextureView(context).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                            holder[0]?.release()
+                            holder[0] = runCatching {
+                                MediaPlayer().apply {
+                                    setDataSource(context, Uri.parse("android.resource://${context.packageName}/$clip"))
+                                    setSurface(Surface(texture))
+                                    isLooping = true
+                                    setVolume(0f, 0f)
+                                    setOnPreparedListener { it.start() }
+                                    prepareAsync()
+                                }
+                            }.getOrNull()
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {}
+
+                        override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                            holder[0]?.release(); holder[0] = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
+                    }
+                }
+            },
+        )
+    }
+    Text(if (paused) "Paused. Tap the film to play." else "Tap the film to pause.", style = NoopType.caption, color = Palette.textTertiary)
 }
 
 /** The clip beside the movement's stages: tap to pause. It loops for as long as it is on screen, and is silent unless it has a sound track and sound is on. */
