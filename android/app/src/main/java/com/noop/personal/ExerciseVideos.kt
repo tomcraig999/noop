@@ -108,6 +108,10 @@ object ExerciseVideos {
         "Bodyweight_Walking_Lunge" to MuscleFilm(R.raw.muscles_lunge, "muscles_lunge.mp4"),
         "Pushups" to MuscleFilm(R.raw.muscles_pushup, "muscles_pushup.mp4"),
         "Barbell_Deadlift" to MuscleFilm(R.raw.muscles_deadlift, "muscles_deadlift.mp4"),
+        "Plank" to MuscleFilm(R.raw.muscles_plank, "muscles_plank.mp4"),
+        "Butt_Lift_Bridge" to MuscleFilm(R.raw.muscles_bridge, "muscles_bridge.mp4"),
+        "Single_Leg_Glute_Bridge" to MuscleFilm(R.raw.muscles_bridge_single, "muscles_bridge_single.mp4"),
+        "Glute_Kickback" to MuscleFilm(R.raw.muscles_kickback, "muscles_kickback.mp4"),
     )
 
     /** The stage list a film is shown with: the drawn movement's when there is one, else the film's own. */

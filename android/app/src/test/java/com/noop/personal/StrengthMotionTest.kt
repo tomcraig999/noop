@@ -236,15 +236,15 @@ class StrengthMotionTest {
 
     @Test fun everyMusclesFilmBelongsToARealExerciseAndItsFileIsThere() {
         val ids = library.map { it.id }.toSet()
-        assertEquals(setOf("Bodyweight_Squat", "Goblet_Squat", "Dumbbell_Squat", "Bodyweight_Walking_Lunge", "Pushups", "Barbell_Deadlift"), ExerciseVideos.MUSCLE_FILMS.keys)
+        assertEquals(setOf("Bodyweight_Squat", "Goblet_Squat", "Dumbbell_Squat", "Bodyweight_Walking_Lunge", "Pushups", "Barbell_Deadlift", "Plank", "Butt_Lift_Bridge", "Single_Leg_Glute_Bridge", "Glute_Kickback"), ExerciseVideos.MUSCLE_FILMS.keys)
         for ((id, film) in ExerciseVideos.MUSCLE_FILMS) {
             assertTrue("$id is not in the exercise library", id in ids)
             val found = listOf("src/main/res/raw/${film.file}", "app/src/main/res/raw/${film.file}").map { File(it) }.firstOrNull { it.exists() }
             assertTrue("${film.file} is missing", found != null && found.length() > 200_000)
             assertEquals(id, 0.75f, film.aspect, 1e-6f)
         }
-        // Four films in all: the three squats share one.
-        assertEquals(4, ExerciseVideos.MUSCLE_FILMS.values.map { it.file }.toSet().size)
+        // Eight films in all: the three squats share one.
+        assertEquals(8, ExerciseVideos.MUSCLE_FILMS.values.map { it.file }.toSet().size)
     }
 
     @Test fun aFilmsProgressFollowsItsTrackAndWrapsAtTheLoop() {
