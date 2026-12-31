@@ -608,6 +608,23 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
             }
         }
 
+        // Meals: one slim row, one tap to the food diary and the meal times.
+        NoopCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clickable(onClickLabel = "Open Meals") { PersonalNav.open(PersonalNav.ROUTE_MEALS) },
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Meals", style = NoopType.body.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
+                    Text("Log food, see today's nutrients, add recipes", style = NoopType.subhead, color = Palette.textTertiary)
+                }
+                Text("›", style = NoopType.title2, color = Palette.textTertiary)
+            }
+        }
+
         // Blood pressure: only once it is in use (a slot expects it, or a reading exists).
         val latest = readings.firstOrNull()
         if (latest != null || config.bpSlots.isNotEmpty()) {
