@@ -1,5 +1,11 @@
 package com.noop.personal
 
+import com.noop.R
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -217,7 +223,9 @@ object HeartBeat {
  * Still (and grey) when there is no reading; still when the system has animations switched off.
  */
 @Composable
-fun BeatingHeart(bpm: Int?, size: Dp, modifier: Modifier = Modifier, showRings: Boolean = false) {
+fun BeatingHeart(bpm: Int?, size: Dp, modifier: Modifier = Modifier, showRings: Boolean = false, rendered: Boolean = false) {
+    // The rendered heart: the pictures of one beat that ship with the app, in place of the drawn outline.
+    val sheet = if (rendered) ImageBitmap.imageResource(R.drawable.heart_beat) else null
     val reduceMotion = rememberReduceMotion()
     val period = HeartBeat.periodMs(bpm)
     val beating = period != null && !reduceMotion
@@ -249,14 +257,31 @@ fun BeatingHeart(bpm: Int?, size: Dp, modifier: Modifier = Modifier, showRings: 
                 val p = (phase + offset) % 1f
                 drawCircle(
                     color = color.copy(alpha = (1f - p) * 0.45f),
-                    radius = (w / 2f) * (0.62f + 0.75f * p),
+                    radius = (w / 2f) * (if (sheet != null) 0.55f + 0.42f * p else 0.62f + 0.75f * p),
                     center = Offset(w / 2f, h / 2f),
                     style = Stroke(width = w * 0.012f),
                 )
             }
         }
-        scale(HeartBeat.scale(phase), pivot = Offset(w / 2f, h / 2f)) {
-            drawPath(heartPath(w, h), color)
+        if (sheet != null) {
+            // The model squeezes by itself from picture to picture, so it is not also scaled. With no
+            // reading it rests on its first picture, faded.
+            val frame = if (beating) ScaleBody.heartFrame(phase.toDouble()) else 0
+            val ih = h
+            val iw = ih * ScaleBody.HEART_FRAME_WIDTH / ScaleBody.HEART_FRAME_HEIGHT
+            drawImage(
+                sheet,
+                srcOffset = IntOffset(frame % ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_WIDTH, frame / ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_HEIGHT),
+                srcSize = IntSize(ScaleBody.HEART_FRAME_WIDTH, ScaleBody.HEART_FRAME_HEIGHT),
+                dstOffset = IntOffset(((w - iw) / 2f).toInt(), 0),
+                dstSize = IntSize(iw.toInt(), ih.toInt()),
+                alpha = if (period != null) 1f else 0.4f,
+                filterQuality = FilterQuality.High,
+            )
+        } else {
+            scale(HeartBeat.scale(phase), pivot = Offset(w / 2f, h / 2f)) {
+                drawPath(heartPath(w, h), color)
+            }
         }
     }
 }
@@ -288,8 +313,8 @@ fun LiveHeartHeader(bpm: Int?) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.height(210.dp).fillMaxWidth()) {
-            BeatingHeart(bpm = bpm, size = 150.dp, showRings = true)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.height(250.dp).fillMaxWidth()) {
+            BeatingHeart(bpm = bpm, size = 230.dp, showRings = true, rendered = true)
         }
         if (HeartBeat.periodMs(bpm) != null) {
             Row(verticalAlignment = Alignment.Bottom) {
