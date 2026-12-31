@@ -430,4 +430,17 @@ class ScaleProtocolTest {
         }
         return out
     }
+
+    @Test fun theRenderedHeartStepsThroughItsPicturesOncePerBeat() {
+        assertEquals(0, ScaleBody.heartFrame(0.0))
+        assertEquals(12, ScaleBody.heartFrame(0.5))
+        assertEquals(ScaleBody.HEART_FRAMES - 1, ScaleBody.heartFrame(0.999))
+        assertEquals(ScaleBody.HEART_FRAMES - 1, ScaleBody.heartFrame(1.0))
+        // Every picture is shown, in order, over one beat.
+        assertEquals((0 until ScaleBody.HEART_FRAMES).toList(), (0 until 240).map { ScaleBody.heartFrame(it / 240.0) }.distinct())
+        // The sheet holds exactly the pictures the code steps through.
+        assertEquals(0, ScaleBody.HEART_FRAMES % ScaleBody.HEART_COLUMNS)
+        assertEquals(1000, ScaleBody.beatMillis(60))
+        assertEquals(500, ScaleBody.beatMillis(120))
+    }
 }

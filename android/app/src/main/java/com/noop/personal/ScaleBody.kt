@@ -327,6 +327,18 @@ object ScaleBody {
         return (elapsedNanos % beatNanos) / beatNanos
     }
 
+    /** The rendered heart's beat: [HEART_FRAMES] pictures of one beat, laid out in a sheet [HEART_COLUMNS] across. */
+    const val HEART_FRAMES = 24
+    const val HEART_COLUMNS = 6
+    const val HEART_FRAME_WIDTH = 360
+    const val HEART_FRAME_HEIGHT = 420
+
+    /** Which picture of the beat to show at [phase] (0 to 1). The squeeze starts at the first, as [beatScale]'s does. */
+    fun heartFrame(phase: Double): Int = (phase.coerceIn(0.0, 1.0) * HEART_FRAMES).toInt().coerceAtMost(HEART_FRAMES - 1)
+
+    /** The time between beats at [bpm], in milliseconds. */
+    fun beatMillis(bpm: Int): Int = (60_000.0 / bpm.coerceIn(30, 230)).let { Math.round(it).toInt() }
+
     /**
      * The heart's size through one beat, 1 at rest: a strong squeeze at the start and a smaller one
      * close behind, the two sounds of a heartbeat, then still until the next.

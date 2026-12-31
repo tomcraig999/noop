@@ -1,5 +1,7 @@
 package com.noop.personal
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,6 +59,60 @@ internal class BodyMapValues(estimate: ScaleBody.Estimate?, weightKg: Double?, o
 }
 
 /**
+ * The heart close up: a rendered model of the heart with its great vessels and coronary arteries,
+ * beating at the strap's live rate, or at the latest resting rate when no live reading is coming in.
+ * The pictures of one beat ship with the app; the rate only sets how fast they are stepped through.
+ */
+@Composable
+internal fun HeartCard(beat: ScaleBody.Beat?) {
+    if (beat == null) return
+    val sheet = ImageBitmap.imageResource(R.drawable.heart_beat)
+    var nanos by remember { mutableStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { nanos = it - start }
+    }
+    val glow = Palette.zone5
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Your heart", style = NoopType.headline, color = Palette.textPrimary)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.width(HEART_WIDTH.dp).height((HEART_WIDTH * ScaleBody.HEART_FRAME_HEIGHT / ScaleBody.HEART_FRAME_WIDTH).dp)) {
+                    val phase = ScaleBody.beatPhase(nanos, beat.bpm)
+                    val pulse = ScaleBody.beatScale(phase).toFloat()
+                    val centre = Offset(size.width * 0.5f, size.height * 0.52f)
+                    val radius = size.width * 0.55f * pulse
+                    drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.16f + 0.5f * (pulse - 1f)), glow.copy(alpha = 0f)), center = centre, radius = radius), radius, centre)
+                    val frame = ScaleBody.heartFrame(phase)
+                    drawImage(
+                        sheet,
+                        srcOffset = IntOffset(frame % ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_WIDTH, frame / ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_HEIGHT),
+                        srcSize = IntSize(ScaleBody.HEART_FRAME_WIDTH, ScaleBody.HEART_FRAME_HEIGHT),
+                        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                        filterQuality = FilterQuality.High,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${beat.bpm}", style = NoopType.number(44f), color = Palette.textPrimary)
+                        Text("beats a minute", style = NoopType.caption, color = Palette.textSecondary, modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                    Text(
+                        if (beat.live) "Live from the strap." else "Your resting rate. The strap is not sending a live reading.",
+                        style = NoopType.subhead, color = if (beat.live) Palette.statusPositive else Palette.textSecondary,
+                    )
+                    Text("One beat every ${ScaleBody.beatMillis(beat.bpm)} ms.", style = NoopType.caption, color = Palette.textSecondary)
+                    Text("Red carries blood rich in oxygen: the aorta and the coronary arteries on the heart's surface. Blue carries blood returning for oxygen: the great veins and the artery to the lungs.", style = NoopType.caption, color = Palette.textTertiary)
+                }
+            }
+            Text("The picture is a model heart moving at your rate, not a scan of yours. Model: Z-Anatomy, CC BY-SA 4.0.", style = NoopType.caption, color = Palette.textTertiary)
+        }
+    }
+}
+
+private const val HEART_WIDTH = 150
+
+/**
  * The body picture: the standing figure with each measurement labelled where it belongs, a line
  * running from the label to that part of the body. Tapping the figure turns it round.
  */
@@ -76,6 +132,7 @@ internal fun BodyMapCard(
     // The figure is a rendered picture made once and shipped with the app; nothing is fetched to show it.
     val front = ImageBitmap.imageResource(R.drawable.body_front)
     val behind = ImageBitmap.imageResource(R.drawable.body_back)
+    val heartSheet = ImageBitmap.imageResource(R.drawable.heart_beat)
     val band = Palette.accent
     val heart = Palette.zone5
     var beatNanos by remember { mutableStateOf(0L) }
@@ -107,14 +164,18 @@ internal fun BodyMapCard(
                         val pulse = ScaleBody.beatScale(ScaleBody.beatPhase(beatNanos, beat.bpm)).toFloat()
                         val glow = 20.dp.toPx() * pulse
                         drawCircle(Brush.radialGradient(listOf(heart.copy(alpha = 0.55f + 0.9f * (pulse - 1f)), heart.copy(alpha = 0f)), center = centre, radius = glow), glow, centre)
-                        val r = 8.5.dp.toPx() * pulse
-                        val shape = Path().apply {
-                            moveTo(centre.x, centre.y + r * 0.55f)
-                            cubicTo(centre.x - r * 1.1f, centre.y - r * 0.15f, centre.x - r * 0.45f, centre.y - r * 0.85f, centre.x, centre.y - r * 0.15f)
-                            cubicTo(centre.x + r * 0.45f, centre.y - r * 0.85f, centre.x + r * 1.1f, centre.y - r * 0.15f, centre.x, centre.y + r * 0.55f)
-                            close()
-                        }
-                        drawPath(shape, heart)
+                        // The rendered heart, at the same point of its beat as the glow.
+                        val frame = ScaleBody.heartFrame(ScaleBody.beatPhase(beatNanos, beat.bpm))
+                        val hw = 30.dp.toPx()
+                        val hh = hw * ScaleBody.HEART_FRAME_HEIGHT / ScaleBody.HEART_FRAME_WIDTH
+                        drawImage(
+                            heartSheet,
+                            srcOffset = IntOffset(frame % ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_WIDTH, frame / ScaleBody.HEART_COLUMNS * ScaleBody.HEART_FRAME_HEIGHT),
+                            srcSize = IntSize(ScaleBody.HEART_FRAME_WIDTH, ScaleBody.HEART_FRAME_HEIGHT),
+                            dstOffset = IntOffset((centre.x - hw / 2).toInt(), (centre.y - hh * 0.55f).toInt()),
+                            dstSize = IntSize(hw.toInt(), hh.toInt()),
+                            filterQuality = FilterQuality.High,
+                        )
                     }
                     for (c in ScaleBody.CALLOUTS) {
                         val at = Offset(w * c.x.toFloat(), h * c.y.toFloat())
@@ -125,13 +186,6 @@ internal fun BodyMapCard(
                     }
                 }
                 Labels(values, left = false, Modifier.weight(1f).fillMaxHeight())
-            }
-            if (beat != null) {
-                Text(
-                    if (beat.live) "Heart rate ${beat.bpm}, live from the strap." else "The heart is beating at your resting rate of ${beat.bpm}; the strap is not sending a live reading.",
-                    style = NoopType.subhead,
-                    color = Palette.textSecondary,
-                )
             }
             if (estimate != null) {
                 Text("BMI %.1f. Resting energy about %.0f kcal a day.".format(estimate.bmi, estimate.restingKcal), style = NoopType.subhead, color = Palette.textSecondary)
