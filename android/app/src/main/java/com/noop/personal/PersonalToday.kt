@@ -562,14 +562,14 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
         FeelCard()
         QuickLogCard(viewModel)
 
-        // Live heart rate: one slim row, one tap to the body, where the heart beats in the figure.
+        // Live heart rate: one slim row, one tap to the Live screen.
         NoopCard {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .clickable(onClickLabel = "Open the body") { PersonalNav.open(PersonalNav.ROUTE_BODY) },
+                    .clickable(onClickLabel = "Open live heart rate") { PersonalNav.open(PersonalNav.ROUTE_LIVE) },
             ) {
                 BeatingHeart(bpm = bpm, size = 30.dp)
                 Gap(12.dp)
@@ -586,6 +586,23 @@ fun PersonalTodayCards(viewModel: AppViewModel) {
                         color = Palette.textTertiary,
                         modifier = Modifier.weight(1f),
                     )
+                }
+                Text("›", style = NoopType.title2, color = Palette.textTertiary)
+            }
+        }
+
+        // The body: one slim row, one tap to the figure that turns.
+        NoopCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clickable(onClickLabel = "Open the body") { PersonalNav.open(PersonalNav.ROUTE_BODY) },
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Your body", style = NoopType.body.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
+                    Text("Turn it, look under the skin, see inside", style = NoopType.subhead, color = Palette.textTertiary)
                 }
                 Text("›", style = NoopType.title2, color = Palette.textTertiary)
             }
