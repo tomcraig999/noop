@@ -78,8 +78,8 @@ fun JournalReminderCard(
         loggedDays = runCatching {
             // Fork-only: count only what the wearer answered by hand (see the Sleep screen's prompt).
             com.noop.personal.PersonalJournal.byHand(
+                context,
                 viewModel.repo.journal(JOURNAL_DEVICE_ID, dayKeys.first(), todayKey),
-                com.noop.personal.PersonalJournal.automaticQuestions(context),
             ).map { it.day }.toSet()
         }.getOrNull()
     }

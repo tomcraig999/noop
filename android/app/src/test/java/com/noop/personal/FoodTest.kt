@@ -463,4 +463,79 @@ class FoodTest {
         assertTrue(FoodNutrients.forEntry(FoodLogic.entry(yoghurt, FoodSlot.SNACK, 1.0, 0), FoodLogic.SEED + yoghurt).isEmpty())
         assertTrue(FoodNutrients.forEntry(two, emptyList()).isEmpty())
     }
+
+    @Test fun ingredientsGoIntoAPortionAndComeOutAgainByTheSameFigures() {
+        val berries = Ingredient("5 strawberries", Macros(19.0, 0.4, 4.6, 0.2, 1.2), mapOf("vitamin_c_mg" to 35.0, "sugars_g" to 2.9))
+        val onion = Ingredient("1 onion", Macros(44.0, 1.2, 10.3, 0.1, 1.9), mapOf("vitamin_c_mg" to 8.0))
+        val porridge = FoodLogic.SEED.first { it.id == "seed-amaranth-porridge" }
+        val start = RecipeFigures(porridge.macros, porridge.detail)
+
+        // One portion: the whole line is added, breakdown and all.
+        val with = FoodRecipe.added(start, listOf(berries), 1.0, fromNothing = false)
+        assertEquals(porridge.macros.kcal + 19.0, with.macros.kcal, 1e-9)
+        assertEquals(porridge.detail.getValue("vitamin_c_mg") + 35.0, with.detail.getValue("vitamin_c_mg"), 1e-9)
+        val back = FoodRecipe.removed(with, berries, 1.0)
+        assertEquals(porridge.macros.kcal, back.macros.kcal, 1e-9)
+        assertEquals(porridge.detail.getValue("sugars_g"), back.detail.getValue("sugars_g"), 1e-9)
+
+        // A batch: the soup makes five portions, so a portion gains a fifth of the onion.
+        assertEquals(5.0, soup.makes, 0.0)
+        val soupWith = FoodRecipe.added(RecipeFigures(soup.macros, soup.detail), listOf(onion), soup.makes, fromNothing = false)
+        assertEquals(soup.macros.kcal + 44.0 / 5, soupWith.macros.kcal, 1e-9)
+        // Dividing the same batch into ten changes only the onion's share.
+        val tenths = FoodRecipe.remade(soupWith, listOf(onion), 5.0, 10.0)
+        assertEquals(soup.macros.kcal + 44.0 / 10, tenths.macros.kcal, 1e-9)
+
+        // A recipe built from nothing takes its whole breakdown from its ingredients.
+        val built = FoodRecipe.added(RecipeFigures(Macros.ZERO, emptyMap()), listOf(berries, onion), 2.0, fromNothing = true)
+        assertEquals(31.5, built.macros.kcal, 1e-9)
+        assertEquals(21.5, built.detail.getValue("vitamin_c_mg"), 1e-9)
+        // A dish with typed figures and no breakdown keeps none: part of one would read as the whole.
+        val typed = FoodRecipe.added(RecipeFigures(Macros(90.0, 9.0, 4.0, 4.0, 1.0), emptyMap()), listOf(berries), 1.0, fromNothing = false)
+        assertEquals(109.0, typed.macros.kcal, 1e-9)
+        assertTrue(typed.detail.isEmpty())
+        // Taking out more than is there stops at nothing.
+        assertEquals(0.0, FoodRecipe.removed(RecipeFigures(Macros(5.0, 0.0, 1.0, 0.0, 0.0), emptyMap()), berries, 1.0).macros.kcal, 0.0)
+
+        assertEquals(1.0, FoodRecipe.makes(""), 0.0)
+        assertEquals(2.5, FoodRecipe.makes("2,5"), 0.0)
+        assertEquals(1.0, FoodRecipe.makes("0"), 0.0)
+        assertEquals(listOf("5 strawberries", "1 onion"), FoodRecipe.lines(" 5 strawberries \n\n1 onion\n"))
+    }
+
+    @Test fun ingredientReplyIsReadLineForLineOrNotAtAll() {
+        val lines = listOf("5 strawberries", "half a cup of water")
+        val good = """```json
+            {"ingredients":[
+              {"name":"strawberries, 60 g","kcal":19,"protein_g":0.4,"carbs_g":4.6,"fat_g":0.2,"fibre_g":1.2,"detail":{"vitamin_c_mg":35,"sugars_g":2.9,"vitamin_a_ug":-4}},
+              {"name":"water, 120 ml","kcal":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fibre_g":0,"detail":{}}
+            ]}```"""
+        val read = FoodRecipe.parse(good, lines)!!
+        // The wearer's own wording is kept, water is a fair answer, and a negative figure is dropped.
+        assertEquals(lines, read.map { it.text })
+        assertEquals(19.0, read[0].macros.kcal, 0.0)
+        assertEquals(setOf("vitamin_c_mg", "sugars_g"), read[0].detail.keys)
+        assertEquals(0.0, read[1].macros.kcal, 0.0)
+        // One answer short, or one absurd answer: nothing is used, so no line gets another's figures.
+        assertNull(FoodRecipe.parse("""{"ingredients":[{"kcal":19,"protein_g":0.4,"carbs_g":4.6,"fat_g":0.2}]}""", lines))
+        assertNull(FoodRecipe.parse(good.replace("\"kcal\":19", "\"kcal\":-19"), lines))
+        assertNull(FoodRecipe.parse("sorry", lines))
+        assertEquals("1. 5 strawberries\n2. half a cup of water", FoodRecipe.request(lines))
+        assertTrue(FoodRecipe.INSTRUCTION.endsWith("Keys: "))
+    }
+
+    @Test fun addedIngredientsAndTheBatchSizeSurviveStorage() {
+        val berries = Ingredient("5 strawberries", Macros(19.0, 0.4, 4.6, 0.2, 1.2), mapOf("vitamin_c_mg" to 35.0))
+        val dish = yoghurt.copy(ingredients = listOf(berries), makes = 2.0)
+        val back = FoodLogic.decodeDishes(FoodLogic.encodeDishes(listOf(dish))).single()
+        assertEquals(listOf(berries), back.ingredients)
+        assertEquals(2.0, back.makes, 0.0)
+        // A dish stored before recipes had ingredients reads as one portion with none added.
+        val old = FoodLogic.decodeDishes(FoodLogic.encodeDishes(listOf(yoghurt)).replace(Regex(",\"makes\":[0-9.]+"), "").replace(",\"ing\":[]", "")).single()
+        assertTrue(old.ingredients.isEmpty())
+        assertEquals(1.0, old.makes, 0.0)
+        // The soup's batch size reaches a copy stored before it was recorded, and leaves one the wearer has added to alone.
+        assertEquals(5.0, FoodLogic.refreshed(soup.copy(makes = 1.0)).makes, 0.0)
+        assertEquals(1.0, FoodLogic.refreshed(soup.copy(makes = 1.0, ingredients = listOf(berries))).makes, 0.0)
+    }
 }

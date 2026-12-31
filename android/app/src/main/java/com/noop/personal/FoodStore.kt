@@ -226,6 +226,15 @@ object FoodEstimator {
             }
         }
 
+    /** Works out what each recipe ingredient line contains. Sends only the lines. */
+    suspend fun ingredients(context: Context, lines: List<String>): Result<List<Ingredient>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (provider, reply) = ask(context, FoodRecipe.INSTRUCTION + FoodNutrients.KEY_LIST + ".", FoodRecipe.request(lines), emptyList())
+                FoodRecipe.parse(reply, lines) ?: throw Exception("${provider.displayName}'s reply did not have usable figures for every line. Try again, or add the lines a few at a time.")
+            }
+        }
+
     /** Reads a supplement from photos of its label: its name, one serving, and what that serving contains. Sends only the photos. */
     suspend fun supplementLabel(context: Context, photoPaths: List<String>): Result<SupplementContent> =
         withContext(Dispatchers.IO) {

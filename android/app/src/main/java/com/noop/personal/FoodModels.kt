@@ -50,7 +50,105 @@ data class Dish(
     val detail: Map<String, Double> = emptyMap(),
     /** The [FoodNutrients.VERSION] the breakdown was worked out under; 0 when there is none. */
     val detailVersion: Int = if (detail.isEmpty()) 0 else FoodNutrients.VERSION,
+    /** Ingredients added to the recipe one by one. Their share is already inside [macros] and [detail]. */
+    val ingredients: List<Ingredient> = emptyList(),
+    /** How many portions the recipe's quantities make; an added ingredient is divided by this. */
+    val makes: Double = 1.0,
 )
+
+/**
+ * One ingredient line of a recipe as the wearer wrote it ("5 strawberries"), with an estimate of what
+ * that whole amount contains. Kept so the line can be taken out again by the same figures it went in with.
+ */
+data class Ingredient(val text: String, val macros: Macros, val detail: Map<String, Double> = emptyMap())
+
+/** A dish's figures for one portion, as the editor holds them while ingredients come and go. */
+data class RecipeFigures(val macros: Macros, val detail: Map<String, Double>)
+
+/** Adding and removing recipe ingredients, as arithmetic on one portion's figures. */
+object FoodRecipe {
+    const val MAX_LINES = 25
+    const val MAX_LINE = 80
+    const val MIN_MAKES = 0.25
+    const val MAX_MAKES = 100.0
+
+    /** The portions a recipe makes, from what was typed; one when blank or out of range. */
+    fun makes(text: String): Double =
+        text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in MIN_MAKES..MAX_MAKES } ?: 1.0
+
+    /** The lines worth sending: trimmed, not blank, capped in length and number. */
+    fun lines(text: String): List<String> =
+        text.lines().map { it.trim().take(MAX_LINE) }.filter { it.isNotEmpty() }.take(MAX_LINES)
+
+    private fun shift(m: Macros, by: Macros, times: Double) = Macros(
+        (m.kcal + by.kcal * times).coerceAtLeast(0.0), (m.protein + by.protein * times).coerceAtLeast(0.0),
+        (m.carbs + by.carbs * times).coerceAtLeast(0.0), (m.fat + by.fat * times).coerceAtLeast(0.0),
+        (m.fibre + by.fibre * times).coerceAtLeast(0.0),
+    )
+
+    private fun shift(d: Map<String, Double>, by: Map<String, Double>, times: Double): Map<String, Double> =
+        (d.keys + by.keys).associateWith { ((d[it] ?: 0.0) + (by[it] ?: 0.0) * times).coerceAtLeast(0.0) }
+
+    /**
+     * One portion's figures after [times] portions' worth of [ingredients] is added (negative takes it
+     * out). The finer breakdown moves with the ingredients only when it is complete either way: the
+     * dish already has one, or [fromNothing] says the dish is built from ingredients alone. A dish with
+     * typed figures and no breakdown keeps none, since part of a breakdown would read as the whole.
+     */
+    fun moved(now: RecipeFigures, ingredients: List<Ingredient>, times: Double, fromNothing: Boolean): RecipeFigures {
+        val carriesDetail = now.detail.isNotEmpty() || fromNothing
+        return ingredients.fold(now) { f, i ->
+            RecipeFigures(shift(f.macros, i.macros, times), if (carriesDetail) shift(f.detail, i.detail, times) else f.detail)
+        }
+    }
+
+    fun added(now: RecipeFigures, ingredients: List<Ingredient>, makes: Double, fromNothing: Boolean): RecipeFigures =
+        moved(now, ingredients, 1.0 / makes, fromNothing)
+
+    fun removed(now: RecipeFigures, ingredient: Ingredient, makes: Double): RecipeFigures =
+        moved(now, listOf(ingredient), -1.0 / makes, fromNothing = false)
+
+    /** The same recipe divided into a different number of portions: only the added ingredients' share changes. */
+    fun remade(now: RecipeFigures, ingredients: List<Ingredient>, from: Double, to: Double): RecipeFigures =
+        moved(now, ingredients, 1.0 / to - 1.0 / from, fromNothing = false)
+
+    const val INSTRUCTION =
+        "You estimate the nutrition of recipe ingredients for a personal food diary. You are given numbered ingredient " +
+            "lines, each normally with an amount. For each line estimate what that WHOLE amount contains, from typical " +
+            "food composition data, taking it as raw and uncooked unless the line says cooked, tinned, drained or dried. " +
+            "If a line gives no amount, assume a typical amount for one home recipe. Reply with JSON only: an object with " +
+            "one key, ingredients, an array holding one object per line in the same order. Each object has: name (the " +
+            "ingredient and the amount you assumed, in a few words), kcal, protein_g, carbs_g, fat_g, fibre_g (numbers " +
+            "for the whole amount on that line), and detail: an object giving for that same whole amount your best " +
+            "estimate of each of the keys below. Every value is a number in the unit its key ends with (g, mg, or ug " +
+            "for micrograms). methionine_cysteine_g is methionine plus cysteine together, and phenylalanine_tyrosine_g " +
+            "is phenylalanine plus tyrosine together. Use 0 where the food has none. Keys: "
+
+    fun request(lines: List<String>): String = lines.mapIndexed { i, l -> "${i + 1}. $l" }.joinToString("\n")
+
+    /** An amount of one ingredient: nothing negative, and no more than a large batch could hold. Water is a fair answer. */
+    private fun fits(m: Macros) = listOf(m.kcal, m.protein, m.carbs, m.fat, m.fibre).all { it.isFinite() && it >= 0 } &&
+        m.kcal <= 20000 && m.protein <= 1500 && m.carbs <= 3000 && m.fat <= 2000 && m.fibre <= 600
+
+    /**
+     * Reads the reply against the lines sent. Null unless there is exactly one usable answer per line,
+     * so a line is never given another line's figures. Each ingredient keeps the wearer's own wording.
+     */
+    fun parse(reply: String, lines: List<String>): List<Ingredient>? = try {
+        val o = JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1))
+        val a = o.getJSONArray("ingredients")
+        if (a.length() != lines.size || lines.isEmpty()) null
+        else lines.mapIndexed { i, line ->
+            val x = a.getJSONObject(i)
+            fun n(key: String): Double = x.optDouble(key, Double.NaN)
+            val m = Macros(n("kcal"), n("protein_g"), n("carbs_g"), n("fat_g"), n("fibre_g").let { if (it.isNaN()) 0.0 else it })
+            if (!fits(m)) return null
+            Ingredient(line, m, FoodNutrients.sane(FoodNutrients.read(x.optJSONObject("detail")), m, FoodNutrients.FOOD_MAX_TIMES * 4))
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
 
 /**
  * One thing eaten: when (epoch seconds), what, and how many of the dish's portions ([amount]: 1 is one
@@ -235,7 +333,8 @@ object FoodLogic {
         for (d in dishes.takeLast(MAX_DISHES)) put(
             put(JSONObject(), d.macros).put("id", d.id).put("name", d.name).put("slots", JSONArray(d.slots.map { it.key }))
                 .put("desc", d.description).put("store", d.store).put("basis", d.basis).put("photos", JSONArray(d.photos))
-                .put("detail", FoodNutrients.write(d.detail)).put("dv", d.detailVersion),
+                .put("detail", FoodNutrients.write(d.detail)).put("dv", d.detailVersion).put("makes", d.makes)
+                .put("ing", JSONArray().apply { for (i in d.ingredients) put(put(JSONObject(), i.macros).put("t", i.text).put("detail", FoodNutrients.write(i.detail))) }),
         )
     }.toString()
 
@@ -250,7 +349,11 @@ object FoodLogic {
             else {
                 val detail = FoodNutrients.read(o.optJSONObject("detail"))
                 // A breakdown stored before versions were recorded was worked out under the first list.
-                Dish(id, o.optString("name"), slots, macros(o), o.optString("desc"), o.optString("store"), o.optString("basis"), photos, detail, if (detail.isEmpty()) 0 else o.optInt("dv", 1))
+                val ingredients = o.optJSONArray("ing")?.let { g ->
+                    (0 until g.length()).mapNotNull { n -> g.optJSONObject(n)?.let { Ingredient(it.optString("t"), macros(it), FoodNutrients.read(it.optJSONObject("detail"))) } }
+                }.orEmpty()
+                val makes = o.optDouble("makes", 1.0).takeIf { it in FoodRecipe.MIN_MAKES..FoodRecipe.MAX_MAKES } ?: 1.0
+                Dish(id, o.optString("name"), slots, macros(o), o.optString("desc"), o.optString("store"), o.optString("basis"), photos, detail, if (detail.isEmpty()) 0 else o.optInt("dv", 1), ingredients, makes)
             }
         }
     } catch (_: Exception) {
@@ -311,6 +414,8 @@ object FoodLogic {
     /** A stored dish brought up to date with its starting recipe, when it is an unedited earlier version of it. Photos and slots are kept. */
     fun refreshed(stored: Dish): Dish {
         val seed = SEED.firstOrNull { it.id == stored.id } ?: return stored
+        // The batch size is part of the starting recipe. It reaches a stored copy until the wearer adds to it.
+        val stored = if (stored.ingredients.isEmpty() && stored.makes == 1.0 && seed.makes != 1.0) stored.copy(makes = seed.makes) else stored
         return when {
             SEED_BEFORE[stored.id].orEmpty().any { it == stored.macros } ->
                 stored.copy(macros = seed.macros, description = seed.description, basis = seed.basis, detail = seed.detail, detailVersion = FoodNutrients.VERSION)
@@ -373,6 +478,8 @@ object FoodLogic {
                 "magnesium_mg" to 100.0, "zinc_mg" to 1.8, "potassium_mg" to 1136.0, "selenium_ug" to 5.0,
                 "iodine_ug" to 0.0, "salt_g" to 2.25,
             ),
+            // A batch of about 10 cups, eaten 2 cups at a time.
+            makes = 5.0,
         ),
         // Taken as: 40 g rocket, half a red pepper (60 g), a medium carrot (61 g), a third of a beetroot (27 g),
         // a celery stick (40 g), 13 g of low-salt soy sauce, a teaspoon each of olive oil (4.5 g) and honey (7 g), a 3 g garlic clove.

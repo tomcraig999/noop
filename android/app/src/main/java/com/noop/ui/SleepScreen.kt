@@ -414,8 +414,8 @@ fun SleepScreen(
                 // Fork-only: an answer the app wrote for the wearer (a ticked supplement, a logged walk, a
                 // sauna) is not the journal being filled in, and must not silence this prompt.
                 com.noop.personal.PersonalJournal.byHand(
+                    context,
                     vm.repo.journal(JOURNAL_DEVICE_ID, today, today),
-                    com.noop.personal.PersonalJournal.automaticQuestions(context),
                 ).any { it.day == today }
             }.getOrDefault(false)
             if (loggedToday) return@LaunchedEffect

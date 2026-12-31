@@ -20,8 +20,14 @@ class MyDayStore(private val prefs: SharedPreferences) {
     fun config(): MyDayConfig = MyDayCodec.decodeConfig(prefs.getString(KEY_CONFIG, null))
 
     fun saveConfig(config: MyDayConfig) {
-        prefs.edit().putString(KEY_CONFIG, MyDayCodec.encodeConfig(config)).apply()
+        // Remember every question the checklist has answered, so a supplement renamed or taken off the
+        // stack does not leave its last answers looking as if the wearer gave them.
+        val asked = pastQuestions() + config().supplements.map { it.journalQuestion } + config.supplements.map { it.journalQuestion }
+        prefs.edit().putString(KEY_CONFIG, MyDayCodec.encodeConfig(config)).putStringSet(KEY_PAST_QUESTIONS, asked).apply()
     }
+
+    /** Journal questions of supplements that are, or once were, on the stack. */
+    fun pastQuestions(): Set<String> = prefs.getStringSet(KEY_PAST_QUESTIONS, emptySet()).orEmpty().toSet()
 
     fun log(): Map<String, Map<String, Long>> = MyDayCodec.decodeLog(prefs.getString(KEY_LOG, null))
 
@@ -44,6 +50,7 @@ class MyDayStore(private val prefs: SharedPreferences) {
     companion object {
         private const val FILE = "personal_my_day"
         private const val KEY_CONFIG = "config"
+        private const val KEY_PAST_QUESTIONS = "pastSupplementQuestions"
         private const val KEY_LOG = "log"
 
         fun get(context: Context): MyDayStore =

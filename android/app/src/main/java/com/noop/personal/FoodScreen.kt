@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -528,7 +529,7 @@ private fun FoodLogCard(dishes: List<Dish>, onLog: (Dish, FoodSlot, Double, Int)
                 }
             }
             message?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
-            NoopButton(text = "Add a dish or product", fullWidth = true, onClick = onAdd)
+            NoopButton(text = "Add a dish, recipe or product", fullWidth = true, onClick = onAdd)
         }
     }
 }
@@ -607,6 +608,13 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
     var fibre by remember(key) { mutableStateOf(text(original?.macros?.fibre)) }
     var busy by remember { mutableStateOf(false) }
     var message by remember(key) { mutableStateOf<String?>(null) }
+    // The recipe: ingredients added line by line, and how many portions its quantities make.
+    var ingredients by remember(key) { mutableStateOf(original?.ingredients.orEmpty()) }
+    var makes by remember(key) { mutableStateOf(original?.makes ?: 1.0) }
+    var makesText by remember(key) { mutableStateOf(text(original?.makes ?: 1.0)) }
+    var newLines by remember(key) { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    var recipeNote by remember(key) { mutableStateOf<String?>(null) }
     // For "Save and log it": how much was eaten and when. Null time means now.
     var amount by remember(key) { mutableStateOf(1.0) }
     var minute by remember(key) { mutableStateOf<Int?>(null) }
@@ -616,9 +624,15 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
     fun addPhoto(path: String?) {
         if (path == null) message = "That photo could not be read." else photos = (photos + path).takeLast(FoodEstimator.MAX_PHOTOS)
     }
+    /** One portion's figures as the fields stand; blank fields count as nothing. */
+    fun figures() = RecipeFigures(Macros(number(kcal) ?: 0.0, number(protein) ?: 0.0, number(carbs) ?: 0.0, number(fat) ?: 0.0, number(fibre) ?: 0.0), detail)
+    fun show(f: RecipeFigures) {
+        kcal = text(f.macros.kcal); protein = text(f.macros.protein); carbs = text(f.macros.carbs); fat = text(f.macros.fat); fibre = text(f.macros.fibre)
+        detail = f.detail
+    }
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            PersonalCardLabel(if (original == null) "New dish or product" else "Edit ${original.name}")
+            PersonalCardLabel(if (original == null) "New dish, recipe or product" else "Edit ${original.name}")
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, colors = personalFieldColors(), modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
                 description, { description = it }, label = { Text("What is in it, and how much you have") }, minLines = 2,
@@ -655,6 +669,8 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                             kcal = text(e.macros.kcal); protein = text(e.macros.protein); carbs = text(e.macros.carbs); fat = text(e.macros.fat); fibre = text(e.macros.fibre)
                             basis = "${ai?.displayName ?: "AI"}'s estimate. ${e.basis}"
                             detail = e.detail
+                            // A fresh estimate of the whole dish replaces its figures, so lines added earlier are no longer a part of them.
+                            ingredients = emptyList()
                             message = "Figures filled in. Check them, then save."
                         }
                         .onFailure { message = it.message ?: "The estimate did not come back." }
@@ -667,6 +683,77 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                     "Nothing else is sent, and only when you tap the button.",
                 style = NoopType.caption, color = Palette.textTertiary,
             )
+
+            Text("Recipe ingredients", style = NoopType.subhead.copy(fontWeight = FontWeight.SemiBold), color = Palette.textPrimary)
+            Text(
+                if (original != null && ingredients.isEmpty()) "Add to this recipe here. Each ingredient's figures are added to the dish's, and it can be taken out again."
+                else "Build a recipe from its ingredients, or add to one. Each ingredient's figures are added to the dish's, and it can be taken out again.",
+                style = NoopType.caption, color = Palette.textSecondary,
+            )
+            for (i in ingredients) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(i.text, style = NoopType.body, color = Palette.textPrimary)
+                        Text(FoodLogic.line(i.macros), style = NoopType.caption, color = Palette.textSecondary)
+                    }
+                    Text(
+                        "Remove", style = NoopType.caption, color = Palette.accent,
+                        modifier = Modifier.clickable(onClickLabel = "Take ${i.text} out of the recipe") {
+                            show(FoodRecipe.removed(figures(), i, makes))
+                            ingredients = ingredients - i
+                            basis = "Recipe figures, changed by taking out ${i.text}."
+                            recipeNote = "${i.text} taken out. Save to keep the change."
+                        }.padding(horizontal = 8.dp, vertical = 12.dp),
+                    )
+                }
+            }
+            OutlinedTextField(
+                newLines, { newLines = it }, label = { Text("Ingredients to add, one per line, with amounts") }, minLines = 2,
+                placeholder = { Text("5 strawberries\n1 tbsp chia seeds") }, colors = personalFieldColors(), modifier = Modifier.fillMaxWidth(),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("These amounts make this many portions", style = NoopType.caption, color = Palette.textSecondary, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    makesText,
+                    {
+                        makesText = it
+                        val to = FoodRecipe.makes(it)
+                        if (to != makes) {
+                            if (ingredients.isNotEmpty()) show(FoodRecipe.remade(figures(), ingredients, makes, to))
+                            makes = to
+                        }
+                    },
+                    singleLine = true, colors = personalFieldColors(), modifier = Modifier.width(84.dp),
+                )
+            }
+            NoopButton(text = if (adding) "Working it out…" else "Add to the recipe", kind = NoopButtonKind.Secondary, fullWidth = true, enabled = !adding) {
+                val lines = FoodRecipe.lines(newLines)
+                if (lines.isEmpty()) recipeNote = "Write the ingredients first, one per line, with amounts."
+                else {
+                    adding = true
+                    recipeNote = null
+                    scope.launch {
+                        FoodEstimator.ingredients(context, lines)
+                            .onSuccess { found ->
+                                // A dish with no figures and no ingredients yet is built from these alone, so their breakdown is the whole of it.
+                                val fromNothing = ingredients.isEmpty() && listOf(kcal, protein, carbs, fat).all { (number(it) ?: 0.0) == 0.0 }
+                                show(FoodRecipe.added(figures(), found, makes, fromNothing))
+                                ingredients = ingredients + found
+                                basis = "${ai?.displayName ?: "AI"}'s estimate for the added ingredients, on top of the figures the dish had."
+                                newLines = ""
+                                recipeNote = "${found.size} added: ${FoodLogic.whole(found.sumOf { it.macros.kcal } / makes)} kcal more a portion. Check the figures, then save."
+                            }
+                            .onFailure { recipeNote = it.message ?: "The figures did not come back." }
+                        adding = false
+                    }
+                }
+            }
+            Text(
+                (ai?.let { "This sends only the ingredient lines to ${it.displayName}, and only when you tap the button. " } ?: "This uses the service your AI Coach is set up with, and it has no key saved yet. ") +
+                    "Amounts are taken as raw unless the line says cooked, tinned or dried.",
+                style = NoopType.caption, color = Palette.textTertiary,
+            )
+            recipeNote?.let { Text(it, style = NoopType.subhead, color = Palette.textSecondary) }
 
             Text("One normal portion", style = NoopType.caption, color = Palette.textSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -702,6 +789,7 @@ private fun DishEditor(store: FoodStore, original: Dish?, onLog: (Dish, FoodSlot
                         FoodNutrients.sane(detail, macros, FoodNutrients.FOOD_MAX_TIMES),
                         // A fresh estimate is under the current list; an untouched older breakdown keeps its own mark.
                         if (detail.isEmpty()) 0 else if (detail == original?.detail) original.detailVersion else FoodNutrients.VERSION,
+                        ingredients, makes,
                     )
                 }
             }

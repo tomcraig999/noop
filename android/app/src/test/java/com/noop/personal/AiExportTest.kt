@@ -179,4 +179,15 @@ class AiExportTest {
         val mixed = onlyAuto + entry("Did you drink alcohol?")
         assertEquals(listOf("Did you drink alcohol?"), PersonalJournal.byHand(mixed, auto).map { it.question })
     }
+
+    @Test fun anAnswerLeftByARenamedSupplementIsNotAHandAnswer() {
+        val form = listOf("Did you take magnesium?", "Did you drink any alcohol?", "Did you take a cold shower?")
+        // The checklist's question for a supplement that has since been renamed or removed.
+        assertTrue(PersonalJournal.leftByChecklist("Did you take Vitamin D3 2000 IU?", form))
+        assertTrue(PersonalJournal.leftByChecklist(" did you take creatine? ", form))
+        // A question the form itself asks is the wearer's to answer, whatever its wording.
+        assertFalse(PersonalJournal.leftByChecklist("Did you take magnesium?", form))
+        assertFalse(PersonalJournal.leftByChecklist("did you take a cold shower?", form))
+        assertFalse(PersonalJournal.leftByChecklist("Did you drink any alcohol?", form))
+    }
 }

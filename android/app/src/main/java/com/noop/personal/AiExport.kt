@@ -562,7 +562,27 @@ object PersonalJournal {
     fun automaticQuestions(context: Context): Set<String> {
         val config = runCatching { MyDayStore.get(context).config() }.getOrNull()
         return automaticQuestions(config?.supplements?.map { it.journalQuestion }.orEmpty()) +
-            (config?.let { PersonalJournalAuto.questions(it) } ?: emptySet())
+            (config?.let { PersonalJournalAuto.questions(it) } ?: emptySet()) +
+            runCatching { MyDayStore.get(context).pastQuestions() }.getOrDefault(emptySet())
+    }
+
+    /**
+     * The entries the wearer answered by hand, for the morning prompt and the Today reminder. On top of
+     * [automaticQuestions] this leaves out a checklist answer whose supplement has since been renamed or
+     * removed: a "Did you take ...?" question that the journal's form does not hold cannot have been
+     * answered on the form.
+     */
+    fun byHand(context: Context, entries: List<JournalEntry>): List<JournalEntry> {
+        val form = runCatching {
+            com.noop.ui.STARTER_JOURNAL_GROUPS.keys + com.noop.ui.loadJournalCatalogItems(context).filter { it.custom }.map { it.canonical }
+        }.getOrDefault(emptySet())
+        return byHand(entries, automaticQuestions(context)).filterNot { leftByChecklist(it.question, form) }
+    }
+
+    /** True for a supplement-checklist question ("Did you take X?") that is not one of the form's own. */
+    fun leftByChecklist(question: String, formQuestions: Collection<String>): Boolean {
+        val q = norm(question)
+        return q.startsWith("did you take ") && q.endsWith("?") && formQuestions.none { norm(it) == q }
     }
 
     fun automaticQuestions(supplementQuestions: List<String>): Set<String> =
