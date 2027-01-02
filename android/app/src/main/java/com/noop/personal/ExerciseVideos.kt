@@ -112,6 +112,10 @@ object ExerciseVideos {
         "Butt_Lift_Bridge" to MuscleFilm(R.raw.muscles_bridge, "muscles_bridge.mp4"),
         "Single_Leg_Glute_Bridge" to MuscleFilm(R.raw.muscles_bridge_single, "muscles_bridge_single.mp4"),
         "Glute_Kickback" to MuscleFilm(R.raw.muscles_kickback, "muscles_kickback.mp4"),
+        "Dead_Bug" to MuscleFilm(R.raw.muscles_deadbug, "muscles_deadbug.mp4"),
+        "Flat_Bench_Lying_Leg_Raise" to MuscleFilm(R.raw.muscles_legraise, "muscles_legraise.mp4"),
+        "Crunches" to MuscleFilm(R.raw.muscles_crunch, "muscles_crunch.mp4"),
+        "Reverse_Crunch" to MuscleFilm(R.raw.muscles_reverse_crunch, "muscles_reverse_crunch.mp4"),
     )
 
     /** The stage list a film is shown with: the drawn movement's when there is one, else the film's own. */
