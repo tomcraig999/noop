@@ -116,6 +116,10 @@ object ExerciseVideos {
         "Flat_Bench_Lying_Leg_Raise" to MuscleFilm(R.raw.muscles_legraise, "muscles_legraise.mp4"),
         "Crunches" to MuscleFilm(R.raw.muscles_crunch, "muscles_crunch.mp4"),
         "Reverse_Crunch" to MuscleFilm(R.raw.muscles_reverse_crunch, "muscles_reverse_crunch.mp4"),
+        "Bench_Dips" to MuscleFilm(R.raw.muscles_benchdip, "muscles_benchdip.mp4"),
+        "Dips_-_Triceps_Version" to MuscleFilm(R.raw.muscles_dip, "muscles_dip.mp4"),
+        "Seated_Leg_Tucks" to MuscleFilm(R.raw.muscles_tucks, "muscles_tucks.mp4"),
+        "Flat_Bench_Leg_Pull-In" to MuscleFilm(R.raw.muscles_pullin, "muscles_pullin.mp4"),
     )
 
     /** The stage list a film is shown with: the drawn movement's when there is one, else the film's own. */
