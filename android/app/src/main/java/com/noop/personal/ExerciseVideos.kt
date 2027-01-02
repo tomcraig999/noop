@@ -120,6 +120,10 @@ object ExerciseVideos {
         "Dips_-_Triceps_Version" to MuscleFilm(R.raw.muscles_dip, "muscles_dip.mp4"),
         "Seated_Leg_Tucks" to MuscleFilm(R.raw.muscles_tucks, "muscles_tucks.mp4"),
         "Flat_Bench_Leg_Pull-In" to MuscleFilm(R.raw.muscles_pullin, "muscles_pullin.mp4"),
+        "Wind_Sprints" to MuscleFilm(R.raw.muscles_kneeraise, "muscles_kneeraise.mp4"),
+        "Pullups" to MuscleFilm(R.raw.muscles_pullup, "muscles_pullup.mp4"),
+        "Chin-Up" to MuscleFilm(R.raw.muscles_chinup, "muscles_chinup.mp4"),
+        "Wide-Grip_Rear_Pull-Up" to MuscleFilm(R.raw.muscles_rearpull, "muscles_rearpull.mp4"),
     )
 
     /** The stage list a film is shown with: the drawn movement's when there is one, else the film's own. */
